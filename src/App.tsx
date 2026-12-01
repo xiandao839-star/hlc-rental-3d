@@ -1,4 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import Lenis from 'lenis';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import {
   PhoneCall,
   RotateCcw,
@@ -23,6 +26,8 @@ import {
   type MachineType,
 } from './data/hlcData';
 
+gsap.registerPlugin(ScrollTrigger);
+
 export function App() {
   const [controls, setControls] = useState<ThreeControlState>({
     machineType: 's-boom',
@@ -46,6 +51,54 @@ export function App() {
 
   // Quote prefill
   const [quoteSubject, setQuoteSubject] = useState<string>('');
+
+  // Lightweight Lenis smooth wheel scroll + GSAP ScrollTrigger camera choreography
+  useEffect(() => {
+    const lenis = new Lenis({
+      duration: 1.05,
+      smoothWheel: true,
+      syncTouch: false,
+    });
+
+    lenis.on('scroll', ScrollTrigger.update);
+
+    let rafId = 0;
+    const raf = (time: number) => {
+      lenis.raf(time);
+      rafId = requestAnimationFrame(raf);
+    };
+    rafId = requestAnimationFrame(raf);
+
+    const ctx = gsap.context(() => {
+      ScrollTrigger.create({
+        trigger: '#hero-3d',
+        start: 'top top',
+        end: 'bottom center',
+        onEnter: () => setCameraPreset('overview'),
+        onEnterBack: () => setCameraPreset('overview'),
+      });
+      ScrollTrigger.create({
+        trigger: '#height-advisor',
+        start: 'top 80%',
+        end: 'bottom 40%',
+        onEnter: () => setCameraPreset('hydraulics'),
+        onEnterBack: () => setCameraPreset('hydraulics'),
+      });
+      ScrollTrigger.create({
+        trigger: '#fleet-catalog',
+        start: 'top 80%',
+        end: 'bottom 40%',
+        onEnter: () => setCameraPreset('basket'),
+        onEnterBack: () => setCameraPreset('basket'),
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      ctx.revert();
+      lenis.destroy();
+    };
+  }, []);
 
   const handleMachineChange = (type: MachineType) => {
     setControls((prev) => ({ ...prev, machineType: type }));
