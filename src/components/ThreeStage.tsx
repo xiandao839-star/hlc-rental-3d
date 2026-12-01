@@ -622,8 +622,8 @@ const SceneContent: React.FC<SceneContentProps> = ({
     zRot: controls.zRotate,
     scHeight: controls.scissorHeight,
     camTransitioning: false,
-    targetCamPos: new THREE.Vector3(12.4, 3.8, 14.2),
-    targetOrbit: new THREE.Vector3(2.3, 3.8, 0),
+    targetCamPos: new THREE.Vector3(14.2, 4.2, 16.2),
+    targetOrbit: new THREE.Vector3(2.4, 4.1, 0),
   });
 
   const frameCount = useRef(0);
@@ -657,11 +657,11 @@ const SceneContent: React.FC<SceneContentProps> = ({
         st.targetCamPos.set(7.6, 2.9, 8.8);
         st.targetOrbit.set(0.2, 2.8, 0);
       } else if (controls.machineType === 'z-boom') {
-        st.targetCamPos.set(10.8, 3.3, 12.2);
-        st.targetOrbit.set(1.6, 3.5, 0);
+        st.targetCamPos.set(11.6, 3.6, 13.0);
+        st.targetOrbit.set(1.7, 3.6, 0);
       } else {
-        st.targetCamPos.set(12.4, 3.8, 14.2);
-        st.targetOrbit.set(2.3, 3.8, 0);
+        st.targetCamPos.set(14.2, 4.2, 16.2);
+        st.targetOrbit.set(2.4, 4.1, 0);
       }
     }
   }, [cameraPreset, controls.machineType, resetCameraSignal]);
@@ -1309,7 +1309,7 @@ export const ThreeStage: React.FC<ThreeStageProps> = ({
     >
       <Canvas
         dpr={[1.5, 2]}
-        camera={{ position: [12.4, 3.8, 14.2], fov: 44, near: 0.1, far: 160 }}
+        camera={{ position: [14.2, 4.2, 16.2], fov: 44, near: 0.1, far: 160 }}
         gl={{
           antialias: true,
           powerPreference: 'high-performance',
