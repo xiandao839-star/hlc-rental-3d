@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Environment, OrbitControls } from '@react-three/drei';
+import { Environment, OrbitControls, RoundedBox } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { MachineType } from '../data/hlcData';
 
@@ -26,176 +26,304 @@ interface ThreeStageProps {
   resetCameraSignal?: number;
 }
 
-// Create lightweight procedural textures once (zero network overhead, ultra-fast GPU)
-function useIndustrialTextures() {
+// High-Resolution Procedural Canvas2D Textures (1024x512) — zero external image loads
+function useHighResTextures() {
   return useMemo(() => {
-    // 1. Soft radial contact shadow texture (replaces expensive real-time ContactShadows)
+    const makeTex = (canvas: HTMLCanvasElement, repeatX = 1, repeatY = 1) => {
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      if (repeatX !== 1 || repeatY !== 1) {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(repeatX, repeatY);
+      }
+      return tex;
+    };
+
+    // 1. Soft Static Contact Shadow under wheels
     const sCanvas = document.createElement('canvas');
     sCanvas.width = 256;
     sCanvas.height = 256;
     const sCtx = sCanvas.getContext('2d');
     if (sCtx) {
-      const grad = sCtx.createRadialGradient(128, 128, 18, 128, 128, 124);
-      grad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
-      grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.36)');
+      const grad = sCtx.createRadialGradient(128, 128, 20, 128, 128, 124);
+      grad.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
+      grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.42)');
       grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
       sCtx.fillStyle = grad;
       sCtx.fillRect(0, 0, 256, 256);
     }
     const shadowTex = new THREE.CanvasTexture(sCanvas);
 
-    // 2. Yellow-Black Industrial Safety Hazard Chevron Stripe
+    // 2. High-Res Yellow-Black Safety Hazard Chevron (512x128)
     const cCanvas = document.createElement('canvas');
-    cCanvas.width = 256;
-    cCanvas.height = 64;
+    cCanvas.width = 512;
+    cCanvas.height = 128;
     const cCtx = cCanvas.getContext('2d');
     if (cCtx) {
       cCtx.fillStyle = '#F59E0B';
-      cCtx.fillRect(0, 0, 256, 64);
+      cCtx.fillRect(0, 0, 512, 128);
       cCtx.fillStyle = '#0F172A';
-      for (let x = -64; x < 320; x += 36) {
+      for (let x = -128; x < 640; x += 64) {
         cCtx.beginPath();
-        cCtx.moveTo(x, 64);
-        cCtx.lineTo(x + 18, 64);
-        cCtx.lineTo(x + 42, 0);
-        cCtx.lineTo(x + 24, 0);
+        cCtx.moveTo(x, 128);
+        cCtx.lineTo(x + 32, 128);
+        cCtx.lineTo(x + 80, 0);
+        cCtx.lineTo(x + 48, 0);
         cCtx.closePath();
         cCtx.fill();
       }
     }
-    const chevronTex = new THREE.CanvasTexture(cCanvas);
-    chevronTex.wrapS = THREE.RepeatWrapping;
-    chevronTex.wrapT = THREE.ClampToEdgeWrapping;
-    chevronTex.repeat.set(2, 1);
+    const chevronTex = makeTex(cCanvas, 2, 1);
 
-    // 3. HLC RENTAL Side Decal Texture
-    const dCanvas = document.createElement('canvas');
-    dCanvas.width = 512;
-    dCanvas.height = 160;
-    const dCtx = dCanvas.getContext('2d');
-    if (dCtx) {
-      dCtx.fillStyle = '#0B192C';
-      dCtx.fillRect(0, 0, 512, 160);
-      dCtx.strokeStyle = '#0EA5E9';
-      dCtx.lineWidth = 4;
-      dCtx.strokeRect(4, 4, 504, 152);
+    // 3. High-Res 1024x512 HLC RENTAL Body Decal + Engine Vent Grille
+    const createBodyDecal = (modelBadge: string) => {
+      const dCanvas = document.createElement('canvas');
+      dCanvas.width = 1024;
+      dCanvas.height = 512;
+      const ctx = dCanvas.getContext('2d');
+      if (ctx) {
+        // Metallic industrial blue panel base
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, 512);
+        bgGrad.addColorStop(0, '#005AE0');
+        bgGrad.addColorStop(1, '#003D99');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, 1024, 512);
 
-      // Stylized H L C RENTAL
-      dCtx.font = '800 66px sans-serif';
-      dCtx.fillStyle = '#0066FF';
-      dCtx.fillText('H', 26, 94);
-      dCtx.fillStyle = '#EF4444';
-      dCtx.fillText('L', 78, 94);
-      dCtx.fillStyle = '#0EA5E9';
-      dCtx.fillText('C', 122, 94);
+        // Dark recessed header plate
+        ctx.fillStyle = '#081426';
+        ctx.fillRect(36, 44, 650, 310);
+        ctx.strokeStyle = '#0EA5E9';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(36, 44, 650, 310);
 
-      dCtx.fillStyle = '#FFFFFF';
-      dCtx.font = '700 44px sans-serif';
-      dCtx.fillText('RENTAL', 190, 90);
+        // HLC RENTAL Logo
+        ctx.font = '900 132px "Be Vietnam Pro", sans-serif';
+        ctx.fillStyle = '#0066FF';
+        ctx.fillText('H', 66, 194);
+        ctx.fillStyle = '#EF4444';
+        ctx.fillText('L', 172, 194);
+        ctx.fillStyle = '#0EA5E9';
+        ctx.fillText('C', 256, 194);
 
-      // Safety yellow accent line & hotline
-      dCtx.fillStyle = '#F59E0B';
-      dCtx.fillRect(26, 112, 460, 6);
-      dCtx.font = '600 22px monospace';
-      dCtx.fillStyle = '#CBD5E1';
-      dCtx.fillText('0984 437 839 · DA NANG', 26, 144);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '800 76px "Be Vietnam Pro", sans-serif';
+        ctx.fillText('RENTAL', 370, 186);
+
+        // Safety Yellow Stripe
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(66, 224, 588, 12);
+
+        // Hotline & Model Spec
+        ctx.font = '700 40px "JetBrains Mono", monospace';
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillText('0984 437 839', 66, 294);
+
+        ctx.fillStyle = '#EF4444';
+        ctx.fillRect(460, 254, 194, 58);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '800 38px "JetBrains Mono", monospace';
+        ctx.fillText(modelBadge, 488, 296);
+
+        // Horizontal Engine Cooling Louver Grille on Right
+        ctx.fillStyle = '#0B1322';
+        ctx.fillRect(720, 56, 264, 380);
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(720, 56, 264, 380);
+        for (let y = 84; y <= 404; y += 28) {
+          ctx.fillStyle = '#020617';
+          ctx.fillRect(742, y, 220, 14);
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(742, y + 14, 220, 3);
+        }
+
+        // Bottom Safety Hazard Band
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(36, 404, 650, 44);
+        ctx.fillStyle = '#0F172A';
+        for (let x = 36; x < 686; x += 48) {
+          ctx.beginPath();
+          ctx.moveTo(x, 448);
+          ctx.lineTo(x + 22, 448);
+          ctx.lineTo(x + 42, 404);
+          ctx.lineTo(x + 20, 404);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      return makeTex(dCanvas);
+    };
+
+    const decalS45 = createBodyDecal('S-45');
+    const decalZ24 = createBodyDecal('Z-24');
+    const decalSC16 = createBodyDecal('SC-16');
+
+    // 4. Boom Side Decal Texture (1024x256)
+    const bCanvas = document.createElement('canvas');
+    bCanvas.width = 1024;
+    bCanvas.height = 256;
+    const bCtx = bCanvas.getContext('2d');
+    if (bCtx) {
+      bCtx.fillStyle = '#005BE6';
+      bCtx.fillRect(0, 0, 1024, 256);
+      bCtx.fillStyle = '#081426';
+      bCtx.fillRect(0, 198, 1024, 58);
+      bCtx.fillStyle = '#F59E0B';
+      bCtx.fillRect(0, 184, 1024, 14);
+
+      bCtx.font = '900 108px "Be Vietnam Pro", sans-serif';
+      bCtx.fillStyle = '#FFFFFF';
+      bCtx.fillText('HLC', 44, 138);
+      bCtx.fillStyle = '#EF4444';
+      bCtx.fillText('·', 284, 138);
+      bCtx.fillStyle = '#0EA5E9';
+      bCtx.fillText('RENTAL', 332, 138);
+
+      bCtx.font = '700 42px "JetBrains Mono", monospace';
+      bCtx.fillStyle = '#F59E0B';
+      bCtx.fillText('S-45 / Z-24 / SC-16 · 0984 437 839', 44, 240);
     }
-    const hlcDecalTex = new THREE.CanvasTexture(dCanvas);
+    const boomDecalTex = makeTex(bCanvas);
 
-    return { shadowTex, chevronTex, hlcDecalTex };
+    // 5. Anti-Slip Steel Mesh Floor Texture (512x512)
+    const mCanvas = document.createElement('canvas');
+    mCanvas.width = 512;
+    mCanvas.height = 512;
+    const mCtx = mCanvas.getContext('2d');
+    if (mCtx) {
+      mCtx.fillStyle = '#1E293B';
+      mCtx.fillRect(0, 0, 512, 512);
+      mCtx.strokeStyle = '#334155';
+      mCtx.lineWidth = 4;
+      for (let i = -512; i < 1024; i += 24) {
+        mCtx.beginPath();
+        mCtx.moveTo(i, 0);
+        mCtx.lineTo(i + 512, 512);
+        mCtx.stroke();
+
+        mCtx.beginPath();
+        mCtx.moveTo(i + 512, 0);
+        mCtx.lineTo(i, 512);
+        mCtx.stroke();
+      }
+    }
+    const meshFloorTex = makeTex(mCanvas, 3, 2);
+
+    return {
+      shadowTex,
+      chevronTex,
+      decalS45,
+      decalZ24,
+      decalSC16,
+      boomDecalTex,
+      meshFloorTex,
+    };
   }, []);
 }
 
 // Shared PBR Mechanical Materials
-function useMechanicalMaterials(textures: ReturnType<typeof useIndustrialTextures>) {
+function useMechanicalMaterials(textures: ReturnType<typeof useHighResTextures>) {
   return useMemo(() => {
-    const matHlcBlue = new THREE.MeshStandardMaterial({
-      color: 0x0066ff,
-      metalness: 0.5,
-      roughness: 0.3,
-    });
-    const matCyan = new THREE.MeshStandardMaterial({
-      color: 0x0ea5e9,
-      metalness: 0.45,
-      roughness: 0.32,
-    });
-    const matRed = new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      metalness: 0.42,
-      roughness: 0.32,
-    });
-    const matYellow = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      metalness: 0.35,
-      roughness: 0.36,
-    });
-    const matDarkSteel = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      metalness: 0.78,
-      roughness: 0.38,
-    });
-    const matCastIron = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      metalness: 0.68,
-      roughness: 0.55,
-    });
-    const matChrome = new THREE.MeshStandardMaterial({
-      color: 0xf1f5f9,
-      metalness: 0.96,
-      roughness: 0.08,
-    });
-    const matTire = new THREE.MeshStandardMaterial({
-      color: 0x111827,
-      metalness: 0.08,
-      roughness: 0.9,
-    });
-    const matNonMarkingTire = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      metalness: 0.08,
-      roughness: 0.82,
-    });
-    const matHose = new THREE.MeshStandardMaterial({
-      color: 0x090d16,
-      metalness: 0.15,
-      roughness: 0.75,
-    });
-    const matChevron = new THREE.MeshStandardMaterial({
-      map: textures.chevronTex,
-      roughness: 0.4,
-      metalness: 0.2,
-    });
-    const matDecal = new THREE.MeshStandardMaterial({
-      map: textures.hlcDecalTex,
-      roughness: 0.35,
-      metalness: 0.25,
-    });
-    const matBeacon = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 1.4,
-      roughness: 0.2,
-    });
-
     return {
-      matHlcBlue,
-      matCyan,
-      matRed,
-      matYellow,
-      matDarkSteel,
-      matCastIron,
-      matChrome,
-      matTire,
-      matNonMarkingTire,
-      matHose,
-      matChevron,
-      matDecal,
-      matBeacon,
+      matHlcBlue: new THREE.MeshStandardMaterial({
+        color: 0x0066ff,
+        metalness: 0.56,
+        roughness: 0.26,
+      }),
+      matCyan: new THREE.MeshStandardMaterial({
+        color: 0x0ea5e9,
+        metalness: 0.52,
+        roughness: 0.28,
+      }),
+      matRed: new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        metalness: 0.45,
+        roughness: 0.28,
+      }),
+      matYellow: new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        metalness: 0.36,
+        roughness: 0.32,
+      }),
+      matDarkSteel: new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        metalness: 0.82,
+        roughness: 0.34,
+      }),
+      matCastIron: new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        metalness: 0.72,
+        roughness: 0.5,
+      }),
+      matChrome: new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        metalness: 0.98,
+        roughness: 0.06,
+      }),
+      matTire: new THREE.MeshStandardMaterial({
+        color: 0x111827,
+        metalness: 0.06,
+        roughness: 0.92,
+      }),
+      matNonMarkingTire: new THREE.MeshStandardMaterial({
+        color: 0x64748b,
+        metalness: 0.08,
+        roughness: 0.82,
+      }),
+      matHose: new THREE.MeshStandardMaterial({
+        color: 0x090d16,
+        metalness: 0.22,
+        roughness: 0.65,
+      }),
+      matMirror: new THREE.MeshStandardMaterial({
+        color: 0xe0f2fe,
+        metalness: 0.95,
+        roughness: 0.05,
+      }),
+      matChevron: new THREE.MeshStandardMaterial({
+        map: textures.chevronTex,
+        roughness: 0.38,
+        metalness: 0.2,
+      }),
+      matDecalS45: new THREE.MeshStandardMaterial({
+        map: textures.decalS45,
+        roughness: 0.3,
+        metalness: 0.32,
+      }),
+      matDecalZ24: new THREE.MeshStandardMaterial({
+        map: textures.decalZ24,
+        roughness: 0.3,
+        metalness: 0.32,
+      }),
+      matDecalSC16: new THREE.MeshStandardMaterial({
+        map: textures.decalSC16,
+        roughness: 0.3,
+        metalness: 0.32,
+      }),
+      matBoomDecal: new THREE.MeshStandardMaterial({
+        map: textures.boomDecalTex,
+        roughness: 0.32,
+        metalness: 0.35,
+      }),
+      matMeshFloor: new THREE.MeshStandardMaterial({
+        map: textures.meshFloorTex,
+        roughness: 0.6,
+        metalness: 0.65,
+      }),
+      matBeacon: new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.6,
+        roughness: 0.18,
+      }),
     };
   }, [textures]);
 }
 
-// Detailed Industrial Wheel: Torus tread ribs, cast rim, 6 lug bolts, axle & mudguard fender
-const IndustrialWheel: React.FC<{
+// High-Detail Off-Road Wheel: 18 InstancedMesh Tread Lugs + Dished Steel Rim + 8 Chrome Lug Bolts + Fender
+const DetailedWheel: React.FC<{
   position: [number, number, number];
   radius: number;
   width: number;
@@ -205,64 +333,77 @@ const IndustrialWheel: React.FC<{
   chromeMat: THREE.Material;
   hasFender?: boolean;
 }> = ({ position, radius, width, tireMat, rimMat, steelMat, chromeMat, hasFender = true }) => {
-  const boltAngles = [0, 1, 2, 3, 4, 5];
-  const boltDist = radius * 0.34;
+  const lugCount = 18;
+  const lugMeshRef = useRef<THREE.InstancedMesh>(null);
   const sideSign = position[2] >= 0 ? 1 : -1;
+
+  useLayoutEffect(() => {
+    const mesh = lugMeshRef.current;
+    if (!mesh) return;
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < lugCount; i++) {
+      const a = (i / lugCount) * Math.PI * 2;
+      const offsetZ = i % 2 === 0 ? width * 0.16 : -width * 0.16;
+      dummy.position.set(Math.cos(a) * (radius * 0.99), Math.sin(a) * (radius * 0.99), offsetZ);
+      dummy.rotation.set(0, 0, a + (i % 2 === 0 ? 0.12 : -0.12));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [radius, width]);
+
+  const boltDist = radius * 0.36;
 
   return (
     <group position={position}>
-      {/* Main Tire Carcass */}
+      {/* Main Wide Tire Carcass */}
       <mesh rotation={[Math.PI / 2, 0, 0]} material={tireMat}>
-        <cylinderGeometry args={[radius, radius, width, 20]} />
+        <cylinderGeometry args={[radius * 0.96, radius * 0.96, width, 24]} />
       </mesh>
-      {/* Torus Tread Shoulders */}
-      <mesh position={[0, 0, width * 0.32]} material={tireMat}>
-        <torusGeometry args={[radius * 0.92, width * 0.18, 8, 20]} />
+      {/* Rounded Sidewall Torus Shoulders */}
+      <mesh position={[0, 0, width * 0.36]} material={tireMat}>
+        <torusGeometry args={[radius * 0.84, width * 0.18, 10, 24]} />
       </mesh>
-      <mesh position={[0, 0, -width * 0.32]} material={tireMat}>
-        <torusGeometry args={[radius * 0.92, width * 0.18, 8, 20]} />
+      <mesh position={[0, 0, -width * 0.36]} material={tireMat}>
+        <torusGeometry args={[radius * 0.84, width * 0.18, 10, 24]} />
       </mesh>
-      {/* Tire Tread Lugs (8 ribs) */}
+
+      {/* 18 Instanced Tire Tread Lugs (1 draw call!) */}
+      <instancedMesh ref={lugMeshRef} args={[undefined, undefined, lugCount]} material={tireMat}>
+        <boxGeometry args={[0.075, 0.085, width * 0.56]} />
+      </instancedMesh>
+
+      {/* Dished Steel Wheel Rim */}
+      <mesh rotation={[Math.PI / 2, 0, 0]} material={rimMat}>
+        <cylinderGeometry args={[radius * 0.58, radius * 0.58, width * 0.82, 20]} />
+      </mesh>
+      {/* Recessed Dish Cavity Ring */}
+      <mesh position={[0, 0, sideSign * (width * 0.42)]} material={rimMat}>
+        <torusGeometry args={[radius * 0.52, 0.045, 8, 20]} />
+      </mesh>
+      {/* Center Axle Hub */}
+      <mesh rotation={[Math.PI / 2, 0, 0]} material={steelMat}>
+        <cylinderGeometry args={[radius * 0.24, radius * 0.24, width + 0.08, 14]} />
+      </mesh>
+      {/* 8 Chrome Lug Bolts */}
       {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
         const a = (i * Math.PI) / 4;
         return (
           <mesh
             key={i}
-            position={[Math.cos(a) * radius, Math.sin(a) * radius, 0]}
-            rotation={[0, 0, a]}
-            material={tireMat}
-          >
-            <boxGeometry args={[0.06, 0.08, width * 0.92]} />
-          </mesh>
-        );
-      })}
-      {/* Cast Steel Rim */}
-      <mesh rotation={[Math.PI / 2, 0, 0]} material={rimMat}>
-        <cylinderGeometry args={[radius * 0.56, radius * 0.56, width + 0.04, 16]} />
-      </mesh>
-      {/* Center Hub */}
-      <mesh rotation={[Math.PI / 2, 0, 0]} material={steelMat}>
-        <cylinderGeometry args={[radius * 0.24, radius * 0.24, width + 0.1, 12]} />
-      </mesh>
-      {/* 6 Wheel Lug Bolts */}
-      {boltAngles.map((i) => {
-        const a = (i * Math.PI) / 3;
-        return (
-          <mesh
-            key={i}
-            position={[Math.cos(a) * boltDist, Math.sin(a) * boltDist, sideSign * (width * 0.54)]}
+            position={[Math.cos(a) * boltDist, Math.sin(a) * boltDist, sideSign * (width * 0.46)]}
             rotation={[Math.PI / 2, 0, 0]}
             material={chromeMat}
           >
-            <cylinderGeometry args={[0.025, 0.025, 0.04, 6]} />
+            <cylinderGeometry args={[0.024, 0.024, 0.05, 6]} />
           </mesh>
         );
       })}
-      {/* Steel Mudguard Fender */}
+      {/* Curved Steel Mudguard Fender */}
       {hasFender && (
-        <mesh position={[0, radius * 0.46, 0]} rotation={[0, 0, 0]} material={steelMat}>
+        <mesh position={[0, radius * 0.36, 0]} material={steelMat}>
           <cylinderGeometry
-            args={[radius * 1.12, radius * 1.12, width * 1.15, 14, 1, true, -Math.PI * 0.42, Math.PI * 0.84]}
+            args={[radius * 1.14, radius * 1.14, width * 1.14, 16, 1, true, -Math.PI * 0.38, Math.PI * 0.76]}
           />
         </mesh>
       )}
@@ -270,8 +411,8 @@ const IndustrialWheel: React.FC<{
   );
 };
 
-// Detailed Platform Basket: 2-tier tubular rails, toe-board, entry gate, joystick box & E-stop
-const MechanicalBasket: React.FC<{
+// Detailed Platform Basket: Anti-slip mesh floor, 2-tier rails with corner elbow joints, joystick & beacon
+const DetailedBasket: React.FC<{
   w: number;
   d: number;
   h: number;
@@ -286,8 +427,8 @@ const MechanicalBasket: React.FC<{
 
   return (
     <group>
-      {/* Non-slip Steel Floor */}
-      <mesh material={mats.matDarkSteel}>
+      {/* Anti-Slip Steel Mesh Floor */}
+      <mesh material={mats.matMeshFloor}>
         <boxGeometry args={[w, 0.09, d]} />
       </mesh>
       {/* Yellow Safety Toe-board */}
@@ -304,25 +445,33 @@ const MechanicalBasket: React.FC<{
         <boxGeometry args={[0.035, 0.16, d]} />
       </mesh>
 
-      {/* Corner & Mid Stanchions */}
+      {/* Corner Stanchions + Elbow Corner Joints */}
       {corners.map(([cx, cz], idx) => (
-        <mesh key={idx} position={[cx, h / 2 + 0.04, cz]} material={mats.matYellow}>
-          <cylinderGeometry args={[0.026, 0.026, h, 8]} />
-        </mesh>
+        <group key={idx}>
+          <mesh position={[cx, h / 2 + 0.04, cz]} material={mats.matYellow}>
+            <cylinderGeometry args={[0.026, 0.026, h, 8]} />
+          </mesh>
+          <mesh position={[cx, h + 0.04, cz]} material={mats.matDarkSteel}>
+            <sphereGeometry args={[0.036, 8, 8]} />
+          </mesh>
+          <mesh position={[cx, h * 0.55 + 0.04, cz]} material={mats.matDarkSteel}>
+            <sphereGeometry args={[0.034, 8, 8]} />
+          </mesh>
+        </group>
       ))}
-      {/* Entry Gate Frame on Front (+Z) */}
+
+      {/* Swing Entry Gate with Red Safety Latch */}
       <mesh position={[-0.28, h / 2 + 0.04, d / 2 - 0.04]} material={mats.matYellow}>
         <cylinderGeometry args={[0.022, 0.022, h, 8]} />
       </mesh>
       <mesh position={[0.28, h / 2 + 0.04, d / 2 - 0.04]} material={mats.matYellow}>
         <cylinderGeometry args={[0.022, 0.022, h, 8]} />
       </mesh>
-      {/* Swing Gate Latch Bar (Red Accent) */}
       <mesh position={[0, h * 0.72, d / 2 - 0.04]} rotation={[0, 0, Math.PI / 2]} material={mats.matRed}>
         <cylinderGeometry args={[0.022, 0.022, 0.56, 8]} />
       </mesh>
 
-      {/* 2-Tier Tubular Guardrails */}
+      {/* 2-Tier Tubular Steel Guardrails */}
       {[h, h * 0.55].map((ry, idx) => (
         <group key={idx}>
           <mesh position={[0, ry + 0.04, d / 2 - 0.04]} rotation={[0, 0, Math.PI / 2]} material={mats.matYellow}>
@@ -340,50 +489,63 @@ const MechanicalBasket: React.FC<{
         </group>
       ))}
 
-      {/* Upper Operator Control Console + Joystick + Red E-Stop */}
+      {/* Operator Control Console + Joystick + Red E-Stop + Amber Beacon */}
       <group position={[w / 2 - 0.22, h * 0.92, 0]}>
-        <mesh material={mats.matDarkSteel}>
-          <boxGeometry args={[0.32, 0.16, 0.42]} />
+        <RoundedBox args={[0.34, 0.16, 0.44]} radius={0.03} smoothness={3} material={mats.matDarkSteel} />
+        <mesh position={[0, 0.09, 0]} material={mats.matHlcBlue}>
+          <boxGeometry args={[0.28, 0.03, 0.36]} />
         </mesh>
-        <mesh position={[0, 0.1, 0]} material={mats.matHlcBlue}>
-          <boxGeometry args={[0.28, 0.04, 0.36]} />
-        </mesh>
-        {/* Joystick Lever */}
         <mesh position={[0, 0.18, -0.08]} material={mats.matChrome}>
-          <cylinderGeometry args={[0.015, 0.015, 0.14, 8]} />
+          <cylinderGeometry args={[0.015, 0.015, 0.15, 8]} />
         </mesh>
-        <mesh position={[0, 0.25, -0.08]} material={mats.matCastIron}>
-          <sphereGeometry args={[0.032, 10, 10]} />
+        <mesh position={[0, 0.26, -0.08]} material={mats.matCastIron}>
+          <sphereGeometry args={[0.034, 10, 10]} />
         </mesh>
-        {/* Red Emergency Stop Mushroom Button */}
-        <mesh position={[0.06, 0.14, 0.1]} material={mats.matRed}>
-          <cylinderGeometry args={[0.035, 0.03, 0.04, 10]} />
+        <mesh position={[0.06, 0.13, 0.1]} material={mats.matRed}>
+          <cylinderGeometry args={[0.036, 0.03, 0.045, 10]} />
         </mesh>
       </group>
+      {/* Basket Amber Warning Beacon */}
+      <mesh position={[-w / 2 + 0.1, h + 0.12, -d / 2 + 0.1]} material={mats.matBeacon}>
+        <cylinderGeometry args={[0.055, 0.068, 0.12, 12]} />
+      </mesh>
     </group>
   );
 };
 
-// Lightweight Concrete Workshop Floor + Static Gradient Contact Shadow
+// Curved Hydraulic Hose (TubeGeometry + CatmullRomCurve3)
+const CurvedHydraulicHose: React.FC<{
+  points: [number, number, number][];
+  radius?: number;
+  material: THREE.Material;
+}> = ({ points, radius = 0.045, material }) => {
+  const geom = useMemo(() => {
+    const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
+    return new THREE.TubeGeometry(curve, 20, radius, 8, false);
+  }, [points, radius]);
+
+  useEffect(() => () => geom.dispose(), [geom]);
+  return <mesh geometry={geom} material={material} />;
+};
+
+// Workshop Floor + Static Gradient Contact Shadow
 const WorkshopFloor: React.FC<{ shadowTex: THREE.CanvasTexture }> = ({ shadowTex }) => (
   <group>
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
-      <planeGeometry args={[110, 110]} />
-      <meshStandardMaterial color={0x0b1220} roughness={0.88} metalness={0.12} />
+      <planeGeometry args={[120, 120]} />
+      <meshStandardMaterial color={0x0b1220} roughness={0.86} metalness={0.14} />
     </mesh>
 
-    <gridHelper args={[56, 56, 0x0ea5e9, 0x111f38]} position={[0, 0.008, 0]} />
+    <gridHelper args={[60, 60, 0x0ea5e9, 0x111f38]} position={[0, 0.008, 0]} />
 
-    {/* Static Soft Shadow Plane Under Machine (Zero per-frame GPU shadow cost) */}
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]}>
-      <planeGeometry args={[7.5, 6.2]} />
+      <planeGeometry args={[7.8, 6.4]} />
       <meshBasicMaterial map={shadowTex} transparent depthWrite={false} />
     </mesh>
 
-    {/* Safety Yellow Bay Markings */}
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.014, 0]}>
       <ringGeometry args={[3.25, 3.36, 48]} />
-      <meshBasicMaterial color={0xf59e0b} transparent opacity={0.8} side={THREE.DoubleSide} />
+      <meshBasicMaterial color={0xf59e0b} transparent opacity={0.82} side={THREE.DoubleSide} />
     </mesh>
     {[
       [0, 0.013, 4.4, 9.2, 0.08],
@@ -393,7 +555,7 @@ const WorkshopFloor: React.FC<{ shadowTex: THREE.CanvasTexture }> = ({ shadowTex
     ].map(([x, y, z, w, d], i) => (
       <mesh key={i} rotation={[-Math.PI / 2, 0, 0]} position={[x, y, z]}>
         <planeGeometry args={[w, d]} />
-        <meshBasicMaterial color={0xf59e0b} transparent opacity={0.45} />
+        <meshBasicMaterial color={0xf59e0b} transparent opacity={0.48} />
       </mesh>
     ))}
   </group>
@@ -412,7 +574,7 @@ const SceneContent: React.FC<SceneContentProps> = ({
   onCalculatedHeight,
   resetCameraSignal,
 }) => {
-  const textures = useIndustrialTextures();
+  const textures = useHighResTextures();
   const mats = useMechanicalMaterials(textures);
   const { camera } = useThree();
   const orbitRef = useRef<OrbitControlsImpl | null>(null);
@@ -446,10 +608,11 @@ const SceneContent: React.FC<SceneContentProps> = ({
   const laserBeamRef = useRef<THREE.Mesh>(null);
   const laserRingRef = useRef<THREE.Mesh>(null);
 
-  // Pre-allocated math helpers (zero allocation in useFrame)
+  // Pre-allocated vectors
   const tipWorldVec = useMemo(() => new THREE.Vector3(), []);
   const cylTargetVec = useMemo(() => new THREE.Vector3(), []);
 
+  // Heroic Low-Angle 3/4 Eye-Level Camera Defaults
   const animState = useRef({
     sAngle: controls.sBoomAngle,
     sExtend: controls.sBoomExtend,
@@ -459,8 +622,8 @@ const SceneContent: React.FC<SceneContentProps> = ({
     zRot: controls.zRotate,
     scHeight: controls.scissorHeight,
     camTransitioning: false,
-    targetCamPos: new THREE.Vector3(15.5, 9.2, 15.5),
-    targetOrbit: new THREE.Vector3(2.2, 4.0, 0),
+    targetCamPos: new THREE.Vector3(12.4, 3.8, 14.2),
+    targetOrbit: new THREE.Vector3(2.3, 3.8, 0),
   });
 
   const frameCount = useRef(0);
@@ -471,33 +634,34 @@ const SceneContent: React.FC<SceneContentProps> = ({
 
     if (cameraPreset === 'hydraulics') {
       if (controls.machineType === 'scissor') {
-        st.targetCamPos.set(4.8, 3.0, 5.0);
+        st.targetCamPos.set(4.6, 2.2, 4.8);
         st.targetOrbit.set(0, 1.8, 0);
       } else {
-        st.targetCamPos.set(5.4, 3.2, 5.8);
-        st.targetOrbit.set(0.3, 1.7, 0);
+        st.targetCamPos.set(5.2, 2.3, 5.6);
+        st.targetOrbit.set(0.3, 1.6, 0);
       }
     } else if (cameraPreset === 'basket') {
       if (controls.machineType === 'scissor') {
-        st.targetCamPos.set(5.2, 7.2, 5.5);
+        st.targetCamPos.set(5.0, 6.2, 5.4);
         st.targetOrbit.set(0, 4.4, 0);
       } else if (controls.machineType === 'z-boom') {
-        st.targetCamPos.set(7.8, 8.6, 7.2);
+        st.targetCamPos.set(7.6, 7.6, 7.2);
         st.targetOrbit.set(3.0, 5.0, 0);
       } else {
-        st.targetCamPos.set(9.8, 10.2, 8.4);
+        st.targetCamPos.set(9.8, 8.8, 8.6);
         st.targetOrbit.set(4.2, 5.8, 0);
       }
     } else {
+      // Heroic Low-Angle 3/4 Eye-Level Overview
       if (controls.machineType === 'scissor') {
-        st.targetCamPos.set(8.6, 6.2, 9.4);
-        st.targetOrbit.set(0, 2.8, 0);
+        st.targetCamPos.set(7.6, 2.9, 8.8);
+        st.targetOrbit.set(0.2, 2.8, 0);
       } else if (controls.machineType === 'z-boom') {
-        st.targetCamPos.set(12.8, 7.8, 13.2);
-        st.targetOrbit.set(1.6, 3.6, 0);
+        st.targetCamPos.set(10.8, 3.3, 12.2);
+        st.targetOrbit.set(1.6, 3.5, 0);
       } else {
-        st.targetCamPos.set(15.5, 9.2, 15.5);
-        st.targetOrbit.set(2.2, 4.0, 0);
+        st.targetCamPos.set(12.4, 3.8, 14.2);
+        st.targetOrbit.set(2.3, 3.8, 0);
       }
     }
   }, [cameraPreset, controls.machineType, resetCameraSignal]);
@@ -518,8 +682,7 @@ const SceneContent: React.FC<SceneContentProps> = ({
     st.zRot += (controls.zRotate - st.zRot) * lerp;
     st.scHeight += (controls.scissorHeight - st.scHeight) * lerp;
 
-    // Pulse warning beacon
-    mats.matBeacon.emissiveIntensity = 1.0 + Math.sin(elapsed * 6.0) * 0.7;
+    mats.matBeacon.emissiveIntensity = 1.1 + Math.sin(elapsed * 6.0) * 0.75;
 
     let liveHeightMeters = 0;
 
@@ -530,15 +693,13 @@ const SceneContent: React.FC<SceneContentProps> = ({
       if (sTipGroupRef.current) sTipGroupRef.current.rotation.z = -pitchRad;
       if (sTeleGroupRef.current) sTeleGroupRef.current.position.x = (st.sExtend / 100) * 3.8;
 
-      // Real-time Hydraulic Lift Cylinder kinematics (Turntable lug [0.45, 0.55] -> Boom lug at r=2.15 from pivot [-0.75, 0.98])
       if (sCylBarrelRef.current && sCylRodRef.current) {
         const lugX = -0.75 + Math.cos(pitchRad) * 2.25;
         const lugY = 0.98 + Math.sin(pitchRad) * 2.25;
         const dx = lugX - 0.45;
         const dy = lugY - 0.55;
         const dist = Math.hypot(dx, dy);
-        const angle = Math.atan2(dy, dx);
-        sCylBarrelRef.current.rotation.z = angle;
+        sCylBarrelRef.current.rotation.z = Math.atan2(dy, dx);
         const rodLen = Math.max(0.4, dist - 0.9);
         sCylRodRef.current.scale.set(1, rodLen, 1);
         sCylRodRef.current.position.set(0.9 + rodLen * 0.45, 0, 0);
@@ -561,7 +722,6 @@ const SceneContent: React.FC<SceneContentProps> = ({
       if (zUpperPivotRef.current) zUpperPivotRef.current.rotation.z = upperWorldRad - lowerRad;
       if (zTipGroupRef.current) zTipGroupRef.current.rotation.z = -upperWorldRad;
 
-      // Dynamic Z-Boom Lower Hydraulic Cylinder
       if (zCylBarrelRef.current && zCylRodRef.current) {
         cylTargetVec.set(-0.45 + Math.cos(lowerRad) * 1.95, 0.78 + Math.sin(lowerRad) * 1.95, 0);
         const dx = cylTargetVec.x - 0.35;
@@ -583,7 +743,6 @@ const SceneContent: React.FC<SceneContentProps> = ({
         laserRingRef.current.position.y = beamH;
       }
     } else {
-      // True 4-stage X-Scissor kinematics + central pivot pins
       const normalized = Math.max(0, Math.min(1, (st.scHeight - 2) / 14));
       const totalStackHeight = 0.8 + normalized * 5.6;
       const stageHeight = totalStackHeight / numStages;
@@ -615,9 +774,7 @@ const SceneContent: React.FC<SceneContentProps> = ({
           bR.position.set(0, cy, -0.42);
           bR.rotation.z = -theta;
         }
-        if (pin) {
-          pin.position.set(0, cy, 0);
-        }
+        if (pin) pin.position.set(0, cy, 0);
       }
 
       const platformY = baseY + totalStackHeight;
@@ -661,39 +818,62 @@ const SceneContent: React.FC<SceneContentProps> = ({
   return (
     <>
       <color attach="background" args={['#070D17']} />
-      <fogExp2 attach="fog" args={['#070D17', 0.015]} />
+      <fogExp2 attach="fog" args={['#070D17', 0.013]} />
 
-      {/* Lightweight Single-Frame Warehouse Environment for Realistic Metal Reflections */}
-      <Environment preset="warehouse" resolution={128} frames={1} />
-      <hemisphereLight args={[0x93c5fd, 0x0b1220, 0.7]} />
-      <directionalLight position={[12, 20, 12]} intensity={1.75} />
-      <directionalLight position={[-10, 8, -10]} intensity={0.65} color={0x38bdf8} />
+      {/* Studio Warehouse Reflections + Key & Strong Back-Rim Lighting for Crisp Chamfer Separation */}
+      <Environment preset="warehouse" resolution={256} frames={1} />
+      <ambientLight intensity={0.42} />
+      <hemisphereLight args={[0xbae6fd, 0x0b1220, 0.65]} />
+      <directionalLight position={[12, 16, 14]} intensity={1.85} color={0xffffff} />
+      {/* Opposing Rim Light */}
+      <directionalLight position={[-14, 10, -12]} intensity={1.15} color={0x38bdf8} />
+      <directionalLight position={[8, 4, -10]} intensity={0.55} color={0xf59e0b} />
 
       <WorkshopFloor shadowTex={textures.shadowTex} />
 
       {/* ================================================================= */}
-      {/* 1. S-BOOM LIFT (26m–45m) — Full Mechanical Detailing */}
+      {/* 1. S-BOOM LIFT (26m–45m) — Beveled RoundedBox + Curved Hoses + Details */}
       {/* ================================================================= */}
       <group visible={controls.machineType === 's-boom'}>
-        {/* Heavy Welded Chassis + Axles */}
-        <mesh position={[0, 0.65, 0]} material={mats.matDarkSteel}>
-          <boxGeometry args={[3.4, 0.42, 2.05]} />
-        </mesh>
+        {/* Beveled Welded Chassis */}
+        <RoundedBox args={[3.45, 0.44, 2.08]} radius={0.06} smoothness={4} position={[0, 0.66, 0]} material={mats.matDarkSteel} />
+        {/* Drive Axles + Center Differentials */}
         <mesh position={[-1.35, 0.55, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matCastIron}>
-          <cylinderGeometry args={[0.14, 0.14, 2.5, 10]} />
+          <cylinderGeometry args={[0.14, 0.14, 2.55, 12]} />
         </mesh>
         <mesh position={[1.35, 0.55, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matCastIron}>
-          <cylinderGeometry args={[0.14, 0.14, 2.5, 10]} />
+          <cylinderGeometry args={[0.14, 0.14, 2.55, 12]} />
+        </mesh>
+        <mesh position={[-1.35, 0.55, 0]} material={mats.matCastIron}>
+          <sphereGeometry args={[0.24, 12, 12]} />
+        </mesh>
+        <mesh position={[1.35, 0.55, 0]} material={mats.matCastIron}>
+          <sphereGeometry args={[0.24, 12, 12]} />
         </mesh>
         {/* Front & Rear Yellow-Black Hazard Bumpers */}
-        <mesh position={[1.72, 0.65, 0]} material={mats.matChevron}>
-          <boxGeometry args={[0.06, 0.34, 1.98]} />
+        <mesh position={[1.74, 0.65, 0]} material={mats.matChevron}>
+          <boxGeometry args={[0.06, 0.3, 1.92]} />
         </mesh>
-        <mesh position={[-1.72, 0.65, 0]} material={mats.matChevron}>
-          <boxGeometry args={[0.06, 0.34, 1.98]} />
+        <mesh position={[-1.74, 0.65, 0]} material={mats.matChevron}>
+          <boxGeometry args={[0.06, 0.3, 1.92]} />
         </mesh>
+        {/* Side Access Ladder Steps */}
+        <group position={[0, 0.42, 1.08]}>
+          <mesh position={[-0.25, 0, 0]} material={mats.matYellow}>
+            <cylinderGeometry args={[0.02, 0.02, 0.52, 8]} />
+          </mesh>
+          <mesh position={[0.25, 0, 0]} material={mats.matYellow}>
+            <cylinderGeometry args={[0.02, 0.02, 0.52, 8]} />
+          </mesh>
+          <mesh position={[0, -0.14, 0]} material={mats.matDarkSteel}>
+            <boxGeometry args={[0.52, 0.04, 0.14]} />
+          </mesh>
+          <mesh position={[0, 0.08, 0]} material={mats.matDarkSteel}>
+            <boxGeometry args={[0.52, 0.04, 0.14]} />
+          </mesh>
+        </group>
 
-        {/* 4 Heavy-Duty Off-road Wheels with Treads, Bolts & Fenders */}
+        {/* 4 Off-Road Wheels with 18 Instanced Tread Lugs & 8 Chrome Bolts */}
         {(
           [
             [-1.35, 0.55, 1.25],
@@ -702,11 +882,11 @@ const SceneContent: React.FC<SceneContentProps> = ({
             [1.35, 0.55, -1.25],
           ] as [number, number, number][]
         ).map((pos, i) => (
-          <IndustrialWheel
+          <DetailedWheel
             key={i}
             position={pos}
             radius={0.55}
-            width={0.42}
+            width={0.44}
             tireMat={mats.matTire}
             rimMat={mats.matYellow}
             steelMat={mats.matDarkSteel}
@@ -716,90 +896,153 @@ const SceneContent: React.FC<SceneContentProps> = ({
 
         {/* Slew Bearing Ring */}
         <mesh position={[0, 0.96, 0]} material={mats.matCastIron}>
-          <cylinderGeometry args={[0.88, 0.92, 0.24, 20]} />
+          <cylinderGeometry args={[0.88, 0.94, 0.24, 24]} />
         </mesh>
 
         {/* Turntable Assembly */}
         <group ref={sTurntableRef} position={[0, 1.08, 0]}>
-          {/* Main Engine Cowling */}
-          <mesh position={[-0.2, 0.5, 0]} material={mats.matHlcBlue}>
-            <boxGeometry args={[2.55, 0.94, 1.96]} />
+          {/* Rounded Beveled Engine Bay */}
+          <RoundedBox args={[2.55, 0.94, 1.98]} radius={0.08} smoothness={4} position={[-0.2, 0.5, 0]} material={mats.matHlcBlue} />
+          {/* Sloped Engine Hood Cap */}
+          <RoundedBox
+            args={[1.7, 0.24, 1.84]}
+            radius={0.05}
+            smoothness={4}
+            position={[0.15, 0.96, 0]}
+            rotation={[0, 0, -0.1]}
+            material={mats.matHlcBlue}
+          />
+          {/* Curved Cast Iron Counterweight */}
+          <mesh position={[-1.44, 0.48, 0]} material={mats.matCastIron}>
+            <cylinderGeometry args={[0.98, 0.98, 0.9, 24, 1, false, Math.PI * 0.5, Math.PI]} />
           </mesh>
-          {/* Curved Cast Iron Counterweight at Rear */}
-          <mesh position={[-1.45, 0.48, 0]} material={mats.matCastIron}>
-            <cylinderGeometry args={[0.98, 0.98, 0.9, 18, 1, false, Math.PI * 0.5, Math.PI]} />
-          </mesh>
-          {/* Rear Safety Chevron Strip on Counterweight */}
-          <mesh position={[-2.38, 0.36, 0]} material={mats.matChevron}>
+          <mesh position={[-2.39, 0.36, 0]} material={mats.matChevron}>
             <boxGeometry args={[0.06, 0.22, 1.15]} />
           </mesh>
-          {/* HLC RENTAL Side Decals */}
-          <mesh position={[-0.2, 0.54, 0.99]} material={mats.matDecal}>
-            <planeGeometry args={[1.65, 0.52]} />
+
+          {/* High-Res 1024x512 HLC RENTAL Side Decals + Vent Grilles */}
+          <mesh position={[-0.2, 0.52, 1.0]} material={mats.matDecalS45}>
+            <planeGeometry args={[2.25, 0.78]} />
           </mesh>
-          <mesh position={[-0.2, 0.54, -0.99]} rotation={[0, Math.PI, 0]} material={mats.matDecal}>
-            <planeGeometry args={[1.65, 0.52]} />
+          <mesh position={[-0.2, 0.52, -1.0]} rotation={[0, Math.PI, 0]} material={mats.matDecalS45}>
+            <planeGeometry args={[2.25, 0.78]} />
           </mesh>
-          {/* Engine Cooling Louver Slats */}
-          {[0.25, 0.37, 0.49, 0.61].map((ly, idx) => (
-            <mesh key={idx} position={[0.85, ly, 0.99]} material={mats.matCastIron}>
-              <boxGeometry args={[0.38, 0.04, 0.03]} />
+
+          {/* Vertical Chrome/Steel Exhaust Stack + Angled Rain Cap */}
+          <group position={[-0.95, 1.18, -0.74]}>
+            <mesh material={mats.matDarkSteel}>
+              <cylinderGeometry args={[0.06, 0.075, 0.56, 12]} />
             </mesh>
-          ))}
+            <mesh position={[0, 0.42, 0]} material={mats.matChrome}>
+              <cylinderGeometry args={[0.045, 0.055, 0.32, 12]} />
+            </mesh>
+            <mesh position={[-0.04, 0.58, 0]} rotation={[0, 0, 0.45]} material={mats.matChrome}>
+              <cylinderGeometry args={[0.045, 0.045, 0.14, 10]} />
+            </mesh>
+          </group>
+
+          {/* Rearview Mirror Assembly */}
+          <group position={[1.08, 0.88, 0.98]}>
+            <mesh rotation={[0, 0, -0.3]} material={mats.matDarkSteel}>
+              <cylinderGeometry args={[0.015, 0.015, 0.34, 6]} />
+            </mesh>
+            <RoundedBox args={[0.06, 0.22, 0.14]} radius={0.015} smoothness={2} position={[0.08, 0.12, 0.08]} material={mats.matDarkSteel} />
+            <mesh position={[0.045, 0.12, 0.08]} rotation={[0, -Math.PI / 2, 0]} material={mats.matMirror}>
+              <planeGeometry args={[0.11, 0.18]} />
+            </mesh>
+          </group>
+
           {/* Hydraulic Oil Tank & Cap */}
-          <mesh position={[0.72, 0.42, -1.04]} material={mats.matDarkSteel}>
-            <boxGeometry args={[0.68, 0.58, 0.26]} />
+          <RoundedBox args={[0.68, 0.56, 0.26]} radius={0.04} smoothness={3} position={[0.72, 0.42, -1.06]} material={mats.matDarkSteel} />
+          <mesh position={[0.72, 0.74, -1.06]} material={mats.matRed}>
+            <cylinderGeometry args={[0.055, 0.055, 0.08, 10]} />
           </mesh>
-          <mesh position={[0.72, 0.74, -1.04]} material={mats.matRed}>
-            <cylinderGeometry args={[0.06, 0.06, 0.08, 10]} />
-          </mesh>
-          {/* Rooftop Warning Beacon */}
-          <mesh position={[-1.25, 1.06, 0.68]} material={mats.matBeacon}>
+
+          {/* Rooftop Amber Warning Beacon */}
+          <mesh position={[-1.22, 1.06, 0.68]} material={mats.matBeacon}>
             <cylinderGeometry args={[0.08, 0.1, 0.18, 12]} />
           </mesh>
 
-          {/* Dynamic Articulated Hydraulic Lift Cylinder (Tracks Boom Pitch!) */}
+          {/* Machined Stainless Steel Turntable Pivot Pin */}
+          <mesh position={[-0.75, 0.98, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matChrome}>
+            <cylinderGeometry args={[0.1, 0.1, 0.64, 14]} />
+          </mesh>
+
+          {/* Curved Hydraulic Hose sweeping from Turntable to Boom Pivot */}
+          <CurvedHydraulicHose
+            points={[
+              [0.3, 0.75, 0.36],
+              [-0.2, 1.25, 0.34],
+              [-0.72, 1.15, 0.26],
+            ]}
+            radius={0.045}
+            material={mats.matHose}
+          />
+
+          {/* Dynamic Articulated Hydraulic Lift Cylinder */}
           <group ref={sCylBarrelRef} position={[0.45, 0.55, 0]}>
             <mesh position={[0.75, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.matDarkSteel}>
-              <cylinderGeometry args={[0.11, 0.11, 1.5, 12]} />
+              <cylinderGeometry args={[0.11, 0.11, 1.5, 14]} />
             </mesh>
             <mesh ref={sCylRodRef} position={[1.4, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.matChrome}>
-              <cylinderGeometry args={[0.065, 0.065, 1, 12]} />
+              <cylinderGeometry args={[0.068, 0.068, 1, 14]} />
             </mesh>
           </group>
 
           {/* Boom Pivot */}
           <group ref={sBoomPivotRef} position={[-0.75, 0.98, 0]}>
-            {/* Base Boom */}
-            <mesh position={[sBaseBoomLen / 2, 0, 0]} material={mats.matHlcBlue}>
-              <boxGeometry args={[sBaseBoomLen, 0.44, 0.42]} />
+            {/* Beveled Base Boom */}
+            <RoundedBox args={[sBaseBoomLen, 0.44, 0.42]} radius={0.05} smoothness={3} position={[sBaseBoomLen / 2, 0, 0]} material={mats.matHlcBlue} />
+            {/* Boom Side Decal */}
+            <mesh position={[2.6, 0, 0.215]} material={mats.matBoomDecal}>
+              <planeGeometry args={[2.8, 0.34]} />
             </mesh>
-            {/* Reinforcement Collars / Ribs */}
-            {[1.0, 2.5, 4.0, 5.1].map((rx, idx) => (
-              <mesh key={idx} position={[rx, 0, 0]} material={mats.matDarkSteel}>
-                <boxGeometry args={[0.16, 0.49, 0.48]} />
-              </mesh>
+            <mesh position={[2.6, 0, -0.215]} rotation={[0, Math.PI, 0]} material={mats.matBoomDecal}>
+              <planeGeometry args={[2.8, 0.34]} />
+            </mesh>
+            {/* Reinforcement Collars */}
+            {[1.0, 4.1, 5.12].map((rx, idx) => (
+              <RoundedBox key={idx} args={[0.16, 0.5, 0.48]} radius={0.03} smoothness={2} position={[rx, 0, 0]} material={mats.matDarkSteel} />
             ))}
-            {/* Black Hydraulic Hose / Cable Track along Boom */}
-            <mesh position={[sBaseBoomLen / 2, 0.26, 0.18]} material={mats.matHose}>
-              <boxGeometry args={[sBaseBoomLen * 0.95, 0.09, 0.09]} />
-            </mesh>
+            {/* Curved Hydraulic Oil Hose along Boom */}
+            <CurvedHydraulicHose
+              points={[
+                [0.1, 0.18, 0.25],
+                [1.8, 0.28, 0.26],
+                [3.6, 0.26, 0.24],
+                [5.1, 0.24, 0.22],
+              ]}
+              radius={0.042}
+              material={mats.matHose}
+            />
 
-            {/* Telescopic Inner Boom Section */}
+            {/* Telescopic Inner Boom */}
             <group ref={sTeleGroupRef}>
-              <mesh position={[sBaseBoomLen - sTeleBoomLen / 2 + 0.3, 0, 0]} material={mats.matChrome}>
-                <boxGeometry args={[sTeleBoomLen, 0.31, 0.3]} />
-              </mesh>
-              <mesh position={[sBaseBoomLen + 0.28, 0, 0]} material={mats.matRed}>
-                <boxGeometry args={[0.18, 0.36, 0.36]} />
-              </mesh>
+              <RoundedBox
+                args={[sTeleBoomLen, 0.31, 0.3]}
+                radius={0.04}
+                smoothness={3}
+                position={[sBaseBoomLen - sTeleBoomLen / 2 + 0.3, 0, 0]}
+                material={mats.matChrome}
+              />
+              <RoundedBox args={[0.18, 0.36, 0.36]} radius={0.03} smoothness={2} position={[sBaseBoomLen + 0.28, 0, 0]} material={mats.matRed} />
               {/* Jib & Self-Leveling Safety Basket */}
               <group ref={sTipGroupRef} position={[sBaseBoomLen + 0.45, 0, 0]}>
-                <mesh position={[0.45, 0.05, 0]} material={mats.matRed}>
-                  <boxGeometry args={[1.1, 0.16, 0.16]} />
+                <mesh position={[0, 0, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matChrome}>
+                  <cylinderGeometry args={[0.075, 0.075, 0.44, 12]} />
                 </mesh>
+                <RoundedBox args={[1.1, 0.16, 0.16]} radius={0.03} smoothness={2} position={[0.45, 0.05, 0]} material={mats.matRed} />
+                <CurvedHydraulicHose
+                  points={[
+                    [-0.1, 0.12, 0.14],
+                    [0.45, 0.2, 0.16],
+                    [1.0, 0.14, 0.14],
+                  ]}
+                  radius={0.028}
+                  material={mats.matHose}
+                />
                 <group ref={sBasketRef} position={[1.2, 0.05, 0]}>
-                  <MechanicalBasket w={1.55} d={0.95} h={1.08} mats={mats} />
+                  <DetailedBasket w={1.55} d={0.95} h={1.08} mats={mats} />
                 </group>
               </group>
             </group>
@@ -808,18 +1051,23 @@ const SceneContent: React.FC<SceneContentProps> = ({
       </group>
 
       {/* ================================================================= */}
-      {/* 2. Z-BOOM LIFT (16m–24m) — Articulated Knuckle + Hydraulics */}
+      {/* 2. Z-BOOM LIFT (16m–24m) — Beveled Body + Articulated Z-Arms */}
       {/* ================================================================= */}
       <group visible={controls.machineType === 'z-boom'}>
-        <mesh position={[0, 0.58, 0]} material={mats.matDarkSteel}>
-          <boxGeometry args={[2.8, 0.4, 1.85]} />
+        <RoundedBox args={[2.82, 0.42, 1.88]} radius={0.06} smoothness={4} position={[0, 0.58, 0]} material={mats.matDarkSteel} />
+        <mesh position={[-1.05, 0.46, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matCastIron}>
+          <cylinderGeometry args={[0.12, 0.12, 2.2, 10]} />
         </mesh>
-        <mesh position={[1.42, 0.58, 0]} material={mats.matChevron}>
-          <boxGeometry args={[0.05, 0.32, 1.78]} />
+        <mesh position={[1.05, 0.46, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matCastIron}>
+          <cylinderGeometry args={[0.12, 0.12, 2.2, 10]} />
         </mesh>
-        <mesh position={[-1.42, 0.58, 0]} material={mats.matChevron}>
-          <boxGeometry args={[0.05, 0.32, 1.78]} />
+        <mesh position={[1.43, 0.58, 0]} material={mats.matChevron}>
+          <boxGeometry args={[0.05, 0.28, 1.74]} />
         </mesh>
+        <mesh position={[-1.43, 0.58, 0]} material={mats.matChevron}>
+          <boxGeometry args={[0.05, 0.28, 1.74]} />
+        </mesh>
+
         {(
           [
             [-1.05, 0.46, 1.08],
@@ -828,11 +1076,11 @@ const SceneContent: React.FC<SceneContentProps> = ({
             [1.05, 0.46, -1.08],
           ] as [number, number, number][]
         ).map((pos, i) => (
-          <IndustrialWheel
+          <DetailedWheel
             key={i}
             position={pos}
             radius={0.46}
-            width={0.36}
+            width={0.38}
             tireMat={mats.matTire}
             rimMat={mats.matRed}
             steelMat={mats.matDarkSteel}
@@ -841,19 +1089,15 @@ const SceneContent: React.FC<SceneContentProps> = ({
         ))}
 
         <group ref={zTurntableRef} position={[0, 0.88, 0]}>
-          <mesh position={[-0.15, 0.46, 0]} material={mats.matHlcBlue}>
-            <boxGeometry args={[2.05, 0.86, 1.74]} />
+          <RoundedBox args={[2.08, 0.86, 1.76]} radius={0.07} smoothness={4} position={[-0.15, 0.46, 0]} material={mats.matHlcBlue} />
+          <mesh position={[-1.12, 0.44, 0]} material={mats.matCastIron}>
+            <cylinderGeometry args={[0.86, 0.86, 0.82, 20, 1, false, Math.PI * 0.5, Math.PI]} />
           </mesh>
-          {/* Curved Rear Counterweight */}
-          <mesh position={[-1.1, 0.44, 0]} material={mats.matCastIron}>
-            <cylinderGeometry args={[0.86, 0.86, 0.82, 16, 1, false, Math.PI * 0.5, Math.PI]} />
+          <mesh position={[-0.15, 0.46, 0.89]} material={mats.matDecalZ24}>
+            <planeGeometry args={[1.86, 0.7]} />
           </mesh>
-          {/* HLC RENTAL Side Decals */}
-          <mesh position={[-0.15, 0.48, 0.88]} material={mats.matDecal}>
-            <planeGeometry args={[1.45, 0.46]} />
-          </mesh>
-          <mesh position={[-0.15, 0.48, -0.88]} rotation={[0, Math.PI, 0]} material={mats.matDecal}>
-            <planeGeometry args={[1.45, 0.46]} />
+          <mesh position={[-0.15, 0.46, -0.89]} rotation={[0, Math.PI, 0]} material={mats.matDecalZ24}>
+            <planeGeometry args={[1.86, 0.7]} />
           </mesh>
           <mesh position={[-0.95, 0.98, 0.58]} material={mats.matBeacon}>
             <cylinderGeometry args={[0.075, 0.095, 0.16, 12]} />
@@ -862,85 +1106,86 @@ const SceneContent: React.FC<SceneContentProps> = ({
           {/* Dynamic Lower Lift Cylinder */}
           <group ref={zCylBarrelRef} position={[0.35, 0.48, 0]}>
             <mesh position={[0.62, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.matDarkSteel}>
-              <cylinderGeometry args={[0.095, 0.095, 1.25, 10]} />
+              <cylinderGeometry args={[0.095, 0.095, 1.25, 12]} />
             </mesh>
             <mesh ref={zCylRodRef} position={[1.2, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.matChrome}>
-              <cylinderGeometry args={[0.055, 0.055, 1, 10]} />
+              <cylinderGeometry args={[0.058, 0.058, 1, 12]} />
             </mesh>
           </group>
 
           {/* Lower Z-Arm */}
           <group ref={zLowerPivotRef} position={[-0.45, 0.78, 0]}>
-            <mesh position={[zLowerLen / 2, 0, 0]} material={mats.matHlcBlue}>
-              <boxGeometry args={[zLowerLen, 0.34, 0.32]} />
+            <mesh position={[0, 0, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matChrome}>
+              <cylinderGeometry args={[0.085, 0.085, 0.5, 12]} />
             </mesh>
-            <mesh position={[zLowerLen / 2, 0.21, 0.14]} material={mats.matHose}>
-              <boxGeometry args={[zLowerLen * 0.92, 0.07, 0.07]} />
-            </mesh>
+            <RoundedBox args={[zLowerLen, 0.34, 0.32]} radius={0.04} smoothness={3} position={[zLowerLen / 2, 0, 0]} material={mats.matHlcBlue} />
+            <CurvedHydraulicHose
+              points={[
+                [0.1, 0.14, 0.2],
+                [2.1, 0.22, 0.21],
+                [4.1, 0.16, 0.2],
+              ]}
+              radius={0.036}
+              material={mats.matHose}
+            />
             <mesh position={[zLowerLen, 0, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matRed}>
-              <cylinderGeometry args={[0.25, 0.25, 0.46, 14]} />
+              <cylinderGeometry args={[0.25, 0.25, 0.46, 16]} />
+            </mesh>
+            <mesh position={[zLowerLen, 0, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matChrome}>
+              <cylinderGeometry args={[0.1, 0.1, 0.54, 12]} />
             </mesh>
 
             {/* Upper Z-Arm */}
             <group ref={zUpperPivotRef} position={[zLowerLen, 0, 0]}>
-              <mesh position={[zUpperLen / 2, 0, 0]} material={mats.matCyan}>
-                <boxGeometry args={[zUpperLen, 0.27, 0.26]} />
-              </mesh>
-              <mesh position={[zUpperLen / 2, 0.17, 0.11]} material={mats.matHose}>
-                <boxGeometry args={[zUpperLen * 0.92, 0.06, 0.06]} />
-              </mesh>
+              <RoundedBox args={[zUpperLen, 0.27, 0.26]} radius={0.04} smoothness={3} position={[zUpperLen / 2, 0, 0]} material={mats.matCyan} />
+              <CurvedHydraulicHose
+                points={[
+                  [0.1, 0.12, 0.16],
+                  [2.0, 0.18, 0.17],
+                  [3.9, 0.12, 0.16],
+                ]}
+                radius={0.03}
+                material={mats.matHose}
+              />
               <group ref={zTipGroupRef} position={[zUpperLen, 0, 0]}>
-                <mesh position={[0.42, 0, 0]} material={mats.matRed}>
-                  <boxGeometry args={[0.95, 0.14, 0.14]} />
-                </mesh>
+                <RoundedBox args={[0.95, 0.14, 0.14]} radius={0.025} smoothness={2} position={[0.42, 0, 0]} material={mats.matRed} />
                 <group ref={zBasketRef} position={[1.15, 0, 0]}>
-                  <MechanicalBasket w={1.42} d={0.9} h={1.02} mats={mats} />
+                  <DetailedBasket w={1.42} d={0.9} h={1.02} mats={mats} />
                 </group>
               </group>
             </group>
           </group>
         </group>
 
-        {/* Translucent Obstacle Beam Reference */}
+        {/* Obstacle Clearance Frame */}
         <group>
           <mesh position={[3.2, 1.9, -2.0]}>
             <boxGeometry args={[0.32, 3.8, 0.32]} />
-            <meshStandardMaterial color={0x0ea5e9} transparent opacity={0.22} />
+            <meshStandardMaterial color={0x0ea5e9} transparent opacity={0.2} />
           </mesh>
           <mesh position={[3.2, 1.9, 2.0]}>
             <boxGeometry args={[0.32, 3.8, 0.32]} />
-            <meshStandardMaterial color={0x0ea5e9} transparent opacity={0.22} />
+            <meshStandardMaterial color={0x0ea5e9} transparent opacity={0.2} />
           </mesh>
           <mesh position={[3.2, 3.8, 0]}>
             <boxGeometry args={[0.42, 0.42, 4.4]} />
-            <meshStandardMaterial color={0xf59e0b} transparent opacity={0.28} />
+            <meshStandardMaterial color={0xf59e0b} transparent opacity={0.26} />
           </mesh>
         </group>
       </group>
 
       {/* ================================================================= */}
-      {/* 3. SCISSOR LIFT (8m–16m) — Mechanical X-Scissor Linkage */}
+      {/* 3. SCISSOR LIFT (8m–16m) — Beveled Electric Base + Mechanical X-Arms */}
       {/* ================================================================= */}
       <group visible={controls.machineType === 'scissor'}>
-        {/* Electric Chassis + Battery Tray + Pothole Guards */}
-        <mesh position={[0, 0.44, 0]} material={mats.matHlcBlue}>
-          <boxGeometry args={[2.62, 0.42, 1.36]} />
+        <RoundedBox args={[2.64, 0.44, 1.38]} radius={0.06} smoothness={4} position={[0, 0.44, 0]} material={mats.matHlcBlue} />
+        <mesh position={[0, 0.46, 0.7]} material={mats.matDecalSC16}>
+          <planeGeometry args={[1.45, 0.36]} />
         </mesh>
-        <mesh position={[0, 0.24, 0.69]} material={mats.matChevron}>
-          <boxGeometry args={[1.45, 0.12, 0.04]} />
-        </mesh>
-        <mesh position={[0, 0.24, -0.69]} material={mats.matChevron}>
-          <boxGeometry args={[1.45, 0.12, 0.04]} />
-        </mesh>
-        {/* HLC RENTAL Side Decals */}
-        <mesh position={[0, 0.46, 0.69]} material={mats.matDecal}>
-          <planeGeometry args={[1.2, 0.34]} />
-        </mesh>
-        <mesh position={[0, 0.46, -0.69]} rotation={[0, Math.PI, 0]} material={mats.matDecal}>
-          <planeGeometry args={[1.2, 0.34]} />
+        <mesh position={[0, 0.46, -0.7]} rotation={[0, Math.PI, 0]} material={mats.matDecalSC16}>
+          <planeGeometry args={[1.45, 0.36]} />
         </mesh>
 
-        {/* Non-Marking Solid Wheels */}
         {(
           [
             [-0.95, 0.26, 0.72],
@@ -949,11 +1194,11 @@ const SceneContent: React.FC<SceneContentProps> = ({
             [0.95, 0.26, -0.72],
           ] as [number, number, number][]
         ).map((pos, i) => (
-          <IndustrialWheel
+          <DetailedWheel
             key={i}
             position={pos}
             radius={0.26}
-            width={0.2}
+            width={0.22}
             tireMat={mats.matNonMarkingTire}
             rimMat={mats.matYellow}
             steelMat={mats.matDarkSteel}
@@ -962,7 +1207,7 @@ const SceneContent: React.FC<SceneContentProps> = ({
           />
         ))}
 
-        {/* 4-Stage Mechanical X-Scissor Arms + Central Pivot Pins */}
+        {/* 4-Stage Mechanical X-Scissor Arms + Stainless Pivot Pins */}
         {Array.from({ length: numStages }).map((_, i) => (
           <React.Fragment key={i}>
             <mesh
@@ -997,7 +1242,6 @@ const SceneContent: React.FC<SceneContentProps> = ({
             >
               <boxGeometry args={[armLen, 0.095, 0.065]} />
             </mesh>
-            {/* Cross-Joint Mechanical Pivot Pin */}
             <mesh
               ref={(el) => {
                 scPinRefs.current[i] = el;
@@ -1005,37 +1249,32 @@ const SceneContent: React.FC<SceneContentProps> = ({
               rotation={[Math.PI / 2, 0, 0]}
               material={mats.matChrome}
             >
-              <cylinderGeometry args={[0.045, 0.045, 1.06, 10]} />
+              <cylinderGeometry args={[0.048, 0.048, 1.08, 12]} />
             </mesh>
           </React.Fragment>
         ))}
 
-        {/* Central Chrome Hydraulic Lift Cylinder */}
         <mesh ref={scHydRodRef} material={mats.matChrome}>
-          <cylinderGeometry args={[0.065, 0.065, 1, 10]} />
+          <cylinderGeometry args={[0.068, 0.068, 1, 12]} />
         </mesh>
 
-        {/* Extendable Scissor Platform */}
         <group ref={scPlatformRef}>
-          <MechanicalBasket w={2.58} d={1.32} h={1.12} mats={mats} />
-          <mesh position={[1.1, 1.22, 0.56]} material={mats.matBeacon}>
-            <cylinderGeometry args={[0.065, 0.08, 0.14, 10]} />
-          </mesh>
+          <DetailedBasket w={2.58} d={1.32} h={1.12} mats={mats} />
         </group>
       </group>
 
-      {/* LASER HEIGHT GAUGE (Lightweight, crisp without Bloom) */}
+      {/* VIRTUAL LASER HEIGHT GAUGE */}
       <group ref={laserGroupRef}>
         <mesh ref={laserBeamRef}>
           <cylinderGeometry args={[0.022, 0.022, 1, 8]} />
-          <meshBasicMaterial color={0x22d3ee} transparent opacity={0.9} />
+          <meshBasicMaterial color={0x22d3ee} transparent opacity={0.92} />
         </mesh>
         <mesh ref={laserRingRef} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.16, 0.24, 20]} />
+          <ringGeometry args={[0.16, 0.24, 24]} />
           <meshBasicMaterial color={0x22d3ee} side={THREE.DoubleSide} />
         </mesh>
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.025, 0]}>
-          <ringGeometry args={[0.2, 0.28, 20]} />
+          <ringGeometry args={[0.2, 0.28, 24]} />
           <meshBasicMaterial color={0x0ea5e9} side={THREE.DoubleSide} />
         </mesh>
       </group>
@@ -1044,8 +1283,8 @@ const SceneContent: React.FC<SceneContentProps> = ({
         ref={orbitRef}
         enableDamping
         dampingFactor={0.07}
-        maxPolarAngle={Math.PI / 2 - 0.04}
-        minDistance={4.2}
+        maxPolarAngle={Math.PI / 2 - 0.03}
+        minDistance={4.0}
         maxDistance={36}
         autoRotate={controls.autoOrbit}
         autoRotateSpeed={0.9}
@@ -1063,22 +1302,19 @@ export const ThreeStage: React.FC<ThreeStageProps> = ({
   onCalculatedHeight,
   resetCameraSignal = 0,
 }) => {
-  const enableAntialias =
-    typeof window !== 'undefined' ? window.devicePixelRatio <= 1 : true;
-
   return (
     <div
       className="w-full h-full cursor-grab active:cursor-grabbing touch-none select-none"
       aria-label="Sân khấu Three.js 3D tương tác thiết bị nâng người HLC Rental"
     >
       <Canvas
-        dpr={[1, 1.5]}
-        camera={{ position: [15.5, 9.2, 15.5], fov: 44, near: 0.1, far: 160 }}
+        dpr={[1.5, 2]}
+        camera={{ position: [12.4, 3.8, 14.2], fov: 44, near: 0.1, far: 160 }}
         gl={{
-          antialias: enableAntialias,
+          antialias: true,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.1,
+          toneMappingExposure: 1.12,
         }}
       >
         <SceneContent
