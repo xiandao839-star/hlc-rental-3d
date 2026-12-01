@@ -1,716 +1,765 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { ContactShadows, Environment, OrbitControls } from '@react-three/drei';
+import { Bloom, EffectComposer } from '@react-three/postprocessing';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { MachineType } from '../data/hlcData';
+
+export type CameraPreset = 'overview' | 'hydraulics' | 'basket';
 
 export interface ThreeControlState {
   machineType: MachineType;
-  // S-Boom controls
   sBoomAngle: number; // 5..72 deg
   sBoomExtend: number; // 0..100 %
   sBoomRotate: number; // 0..360 deg
-  // Z-Boom controls
   zLowerAngle: number; // 15..78 deg
-  zUpperAngle: number; // -20..70 deg (world pitch of upper arm)
+  zUpperAngle: number; // -20..70 deg
   zRotate: number; // 0..360 deg
-  // Scissor controls
-  scissorHeight: number; // 2..16 m working height
+  scissorHeight: number; // 2..16 m
   autoOrbit: boolean;
 }
 
 interface ThreeStageProps {
   controls: ThreeControlState;
+  cameraPreset?: CameraPreset;
   onCalculatedHeight?: (heightMeters: number) => void;
   resetCameraSignal?: number;
 }
 
+// Shared PBR Materials for Industrial Mechanical Realism
+function useMechanicalMaterials() {
+  return useMemo(() => {
+    const matHlcBlue = new THREE.MeshStandardMaterial({
+      color: 0x0066ff,
+      metalness: 0.55,
+      roughness: 0.28,
+      envMapIntensity: 1.3,
+    });
+    const matCyan = new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      metalness: 0.5,
+      roughness: 0.3,
+      envMapIntensity: 1.25,
+    });
+    const matRed = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      metalness: 0.45,
+      roughness: 0.3,
+      envMapIntensity: 1.2,
+    });
+    const matYellow = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      metalness: 0.38,
+      roughness: 0.34,
+      envMapIntensity: 1.15,
+    });
+    const matDarkSteel = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      metalness: 0.78,
+      roughness: 0.38,
+      envMapIntensity: 1.25,
+    });
+    const matChrome = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      metalness: 0.96,
+      roughness: 0.07,
+      envMapIntensity: 1.7,
+    });
+    const matTire = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      metalness: 0.08,
+      roughness: 0.88,
+    });
+    const matNonMarkingTire = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      metalness: 0.08,
+      roughness: 0.78,
+    });
+    const matBeacon = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(2.2, 1.4, 0.1),
+      emissive: new THREE.Color(2.4, 1.45, 0.05),
+      emissiveIntensity: 1.8,
+      roughness: 0.15,
+      toneMapped: false,
+    });
+    return {
+      matHlcBlue,
+      matCyan,
+      matRed,
+      matYellow,
+      matDarkSteel,
+      matChrome,
+      matTire,
+      matNonMarkingTire,
+      matBeacon,
+    };
+  }, []);
+}
+
+const WheelMesh: React.FC<{
+  position: [number, number, number];
+  radius: number;
+  width: number;
+  tireMat: THREE.Material;
+  hubMat: THREE.Material;
+  darkSteelMat: THREE.Material;
+}> = ({ position, radius, width, tireMat, hubMat, darkSteelMat }) => (
+  <group position={position}>
+    <mesh rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow material={tireMat}>
+      <cylinderGeometry args={[radius, radius, width, 24]} />
+    </mesh>
+    <mesh rotation={[Math.PI / 2, 0, 0]} material={hubMat}>
+      <cylinderGeometry args={[radius * 0.56, radius * 0.56, width + 0.04, 16]} />
+    </mesh>
+    <mesh rotation={[Math.PI / 2, 0, 0]} material={darkSteelMat}>
+      <cylinderGeometry args={[radius * 0.22, radius * 0.22, width + 0.08, 12]} />
+    </mesh>
+  </group>
+);
+
+const SafetyBasket: React.FC<{
+  w: number;
+  d: number;
+  h: number;
+  mats: ReturnType<typeof useMechanicalMaterials>;
+}> = ({ w, d, h, mats }) => {
+  const corners: [number, number][] = [
+    [-w / 2 + 0.04, -d / 2 + 0.04],
+    [w / 2 - 0.04, -d / 2 + 0.04],
+    [-w / 2 + 0.04, d / 2 - 0.04],
+    [w / 2 - 0.04, d / 2 - 0.04],
+  ];
+
+  return (
+    <group>
+      <mesh castShadow material={mats.matDarkSteel}>
+        <boxGeometry args={[w, 0.1, d]} />
+      </mesh>
+      {/* Toe-boards */}
+      <mesh position={[0, 0.12, d / 2 - 0.02]} material={mats.matYellow}>
+        <boxGeometry args={[w, 0.16, 0.04]} />
+      </mesh>
+      <mesh position={[0, 0.12, -d / 2 + 0.02]} material={mats.matYellow}>
+        <boxGeometry args={[w, 0.16, 0.04]} />
+      </mesh>
+      <mesh position={[-w / 2 + 0.02, 0.12, 0]} material={mats.matYellow}>
+        <boxGeometry args={[0.04, 0.16, d]} />
+      </mesh>
+      <mesh position={[w / 2 - 0.02, 0.12, 0]} material={mats.matYellow}>
+        <boxGeometry args={[0.04, 0.16, d]} />
+      </mesh>
+      {/* Corner Posts */}
+      {corners.map(([cx, cz], idx) => (
+        <mesh key={idx} position={[cx, h / 2 + 0.05, cz]} castShadow material={mats.matYellow}>
+          <cylinderGeometry args={[0.028, 0.028, h, 8]} />
+        </mesh>
+      ))}
+      {/* Top & Mid Rails */}
+      {[h, h * 0.55].map((ry, idx) => (
+        <group key={idx}>
+          <mesh position={[0, ry + 0.05, d / 2 - 0.04]} rotation={[0, 0, Math.PI / 2]} material={mats.matYellow}>
+            <cylinderGeometry args={[0.025, 0.025, w, 8]} />
+          </mesh>
+          <mesh position={[0, ry + 0.05, -d / 2 + 0.04]} rotation={[0, 0, Math.PI / 2]} material={mats.matYellow}>
+            <cylinderGeometry args={[0.025, 0.025, w, 8]} />
+          </mesh>
+          <mesh position={[-w / 2 + 0.04, ry + 0.05, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matYellow}>
+            <cylinderGeometry args={[0.025, 0.025, d, 8]} />
+          </mesh>
+          <mesh position={[w / 2 - 0.04, ry + 0.05, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matYellow}>
+            <cylinderGeometry args={[0.025, 0.025, d, 8]} />
+          </mesh>
+        </group>
+      ))}
+      {/* Control Console */}
+      <mesh position={[w / 2 - 0.22, h * 0.85, 0]} material={mats.matHlcBlue}>
+        <boxGeometry args={[0.32, 0.22, 0.24]} />
+      </mesh>
+    </group>
+  );
+};
+
+// Concrete Workshop Floor + Yellow Safety Lines (#0B1220 & #F59E0B)
+const WorkshopFloor: React.FC = () => {
+  return (
+    <group>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
+        <planeGeometry args={[120, 120]} />
+        <meshStandardMaterial color={0x0b1220} roughness={0.86} metalness={0.14} />
+      </mesh>
+
+      {/* Subtle Workshop Bay Grid */}
+      <gridHelper args={[60, 60, 0x0ea5e9, 0x111f38]} position={[0, 0.008, 0]} />
+
+      {/* Safety Yellow Bay Markings (#F59E0B) */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.014, 0]}>
+        <ringGeometry args={[3.25, 3.38, 64]} />
+        <meshBasicMaterial color={0xf59e0b} transparent opacity={0.85} side={THREE.DoubleSide} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.014, 0]}>
+        <ringGeometry args={[2.38, 2.45, 64]} />
+        <meshBasicMaterial color={0x0ea5e9} transparent opacity={0.6} side={THREE.DoubleSide} />
+      </mesh>
+
+      {/* Rectangular Safety Bay Lines */}
+      {[
+        [0, 0.013, 4.4, 9.2, 0.09],
+        [0, 0.013, -4.4, 9.2, 0.09],
+        [4.6, 0.013, 0, 0.09, 8.8],
+        [-4.6, 0.013, 0, 0.09, 8.8],
+      ].map(([x, y, z, w, d], i) => (
+        <mesh key={i} rotation={[-Math.PI / 2, 0, 0]} position={[x, y, z]}>
+          <planeGeometry args={[w, d]} />
+          <meshBasicMaterial color={0xf59e0b} transparent opacity={0.5} />
+        </mesh>
+      ))}
+    </group>
+  );
+};
+
+interface SceneContentProps {
+  controls: ThreeControlState;
+  cameraPreset: CameraPreset;
+  onCalculatedHeight?: (h: number) => void;
+  resetCameraSignal: number;
+}
+
+const SceneContent: React.FC<SceneContentProps> = ({
+  controls,
+  cameraPreset,
+  onCalculatedHeight,
+  resetCameraSignal,
+}) => {
+  const mats = useMechanicalMaterials();
+  const { camera } = useThree();
+  const orbitRef = useRef<OrbitControlsImpl | null>(null);
+
+  // Refs for S-Boom
+  const sTurntableRef = useRef<THREE.Group>(null);
+  const sBoomPivotRef = useRef<THREE.Group>(null);
+  const sTeleGroupRef = useRef<THREE.Group>(null);
+  const sTipGroupRef = useRef<THREE.Group>(null);
+  const sBasketRef = useRef<THREE.Group>(null);
+
+  // Refs for Z-Boom
+  const zTurntableRef = useRef<THREE.Group>(null);
+  const zLowerPivotRef = useRef<THREE.Group>(null);
+  const zUpperPivotRef = useRef<THREE.Group>(null);
+  const zTipGroupRef = useRef<THREE.Group>(null);
+  const zBasketRef = useRef<THREE.Group>(null);
+
+  // Refs for Scissor Lift
+  const scPlatformRef = useRef<THREE.Group>(null);
+  const scHydRodRef = useRef<THREE.Mesh>(null);
+  const scArmRefs = useRef<(THREE.Mesh | null)[]>([]);
+
+  // Refs for Laser Gauge
+  const laserGroupRef = useRef<THREE.Group>(null);
+  const laserBeamRef = useRef<THREE.Mesh>(null);
+  const laserRingRef = useRef<THREE.Mesh>(null);
+
+  // Smooth interpolation state
+  const animState = useRef({
+    sAngle: controls.sBoomAngle,
+    sExtend: controls.sBoomExtend,
+    sRot: controls.sBoomRotate,
+    zLower: controls.zLowerAngle,
+    zUpper: controls.zUpperAngle,
+    zRot: controls.zRotate,
+    scHeight: controls.scissorHeight,
+    camTransitioning: false,
+    targetCamPos: new THREE.Vector3(13.5, 8.2, 13.5),
+    targetOrbit: new THREE.Vector3(1.5, 4.0, 0),
+  });
+
+  const frameCount = useRef(0);
+  const tipWorldVec = useMemo(() => new THREE.Vector3(), []);
+
+  // Trigger smooth camera preset transition
+  useEffect(() => {
+    const st = animState.current;
+    st.camTransitioning = true;
+
+    if (cameraPreset === 'hydraulics') {
+      if (controls.machineType === 'scissor') {
+        st.targetCamPos.set(4.8, 3.2, 5.2);
+        st.targetOrbit.set(0, 1.8, 0);
+      } else {
+        st.targetCamPos.set(5.6, 3.6, 6.2);
+        st.targetOrbit.set(0.4, 1.8, 0);
+      }
+    } else if (cameraPreset === 'basket') {
+      if (controls.machineType === 'scissor') {
+        st.targetCamPos.set(5.4, 7.6, 5.8);
+        st.targetOrbit.set(0, 4.6, 0);
+      } else if (controls.machineType === 'z-boom') {
+        st.targetCamPos.set(8.2, 9.2, 7.5);
+        st.targetOrbit.set(3.2, 5.4, 0);
+      } else {
+        st.targetCamPos.set(10.5, 10.8, 8.8);
+        st.targetOrbit.set(4.5, 6.2, 0);
+      }
+    } else {
+      // overview
+      if (controls.machineType === 'scissor') {
+        st.targetCamPos.set(8.5, 6.2, 9.5);
+        st.targetOrbit.set(0, 2.8, 0);
+      } else if (controls.machineType === 'z-boom') {
+        st.targetCamPos.set(11.5, 7.5, 12.5);
+        st.targetOrbit.set(1.2, 3.6, 0);
+      } else {
+        st.targetCamPos.set(13.5, 8.2, 13.5);
+        st.targetOrbit.set(1.5, 4.2, 0);
+      }
+    }
+  }, [cameraPreset, controls.machineType, resetCameraSignal]);
+
+  const numStages = 4;
+  const armLen = 2.15;
+
+  useFrame((state) => {
+    const elapsed = state.clock.getElapsedTime();
+    const st = animState.current;
+    const lerp = 0.1;
+
+    st.sAngle += (controls.sBoomAngle - st.sAngle) * lerp;
+    st.sExtend += (controls.sBoomExtend - st.sExtend) * lerp;
+    st.sRot += (controls.sBoomRotate - st.sRot) * lerp;
+    st.zLower += (controls.zLowerAngle - st.zLower) * lerp;
+    st.zUpper += (controls.zUpperAngle - st.zUpper) * lerp;
+    st.zRot += (controls.zRotate - st.zRot) * lerp;
+    st.scHeight += (controls.scissorHeight - st.scHeight) * lerp;
+
+    // Pulse rooftop warning beacon for Bloom
+    mats.matBeacon.emissiveIntensity = 1.4 + Math.sin(elapsed * 5.5) * 0.9;
+
+    let liveHeightMeters = 0;
+
+    if (controls.machineType === 's-boom') {
+      if (sTurntableRef.current) sTurntableRef.current.rotation.y = THREE.MathUtils.degToRad(st.sRot);
+      const pitchRad = THREE.MathUtils.degToRad(st.sAngle);
+      if (sBoomPivotRef.current) sBoomPivotRef.current.rotation.z = pitchRad;
+      if (sTipGroupRef.current) sTipGroupRef.current.rotation.z = -pitchRad;
+      if (sTeleGroupRef.current) sTeleGroupRef.current.position.x = (st.sExtend / 100) * 3.8;
+
+      if (sBasketRef.current && laserGroupRef.current && laserBeamRef.current && laserRingRef.current) {
+        sBasketRef.current.getWorldPosition(tipWorldVec);
+        liveHeightMeters = Math.max(2.5, Math.min(45, tipWorldVec.y * 3.6));
+        laserGroupRef.current.position.set(tipWorldVec.x, 0, tipWorldVec.z);
+        const beamH = Math.max(0.2, tipWorldVec.y);
+        laserBeamRef.current.scale.set(1, beamH, 1);
+        laserBeamRef.current.position.y = beamH / 2;
+        laserRingRef.current.position.y = beamH;
+      }
+    } else if (controls.machineType === 'z-boom') {
+      if (zTurntableRef.current) zTurntableRef.current.rotation.y = THREE.MathUtils.degToRad(st.zRot);
+      const lowerRad = THREE.MathUtils.degToRad(st.zLower);
+      const upperWorldRad = THREE.MathUtils.degToRad(st.zUpper);
+      if (zLowerPivotRef.current) zLowerPivotRef.current.rotation.z = lowerRad;
+      if (zUpperPivotRef.current) zUpperPivotRef.current.rotation.z = upperWorldRad - lowerRad;
+      if (zTipGroupRef.current) zTipGroupRef.current.rotation.z = -upperWorldRad;
+
+      if (zBasketRef.current && laserGroupRef.current && laserBeamRef.current && laserRingRef.current) {
+        zBasketRef.current.getWorldPosition(tipWorldVec);
+        liveHeightMeters = Math.max(2.0, Math.min(24, tipWorldVec.y * 2.55));
+        laserGroupRef.current.position.set(tipWorldVec.x, 0, tipWorldVec.z);
+        const beamH = Math.max(0.2, tipWorldVec.y);
+        laserBeamRef.current.scale.set(1, beamH, 1);
+        laserBeamRef.current.position.y = beamH / 2;
+        laserRingRef.current.position.y = beamH;
+      }
+    } else {
+      const normalized = Math.max(0, Math.min(1, (st.scHeight - 2) / 14));
+      const totalStackHeight = 0.8 + normalized * 5.8;
+      const stageHeight = totalStackHeight / numStages;
+      const sinTheta = Math.min(0.95, Math.max(0.08, stageHeight / armLen));
+      const theta = Math.asin(sinTheta);
+      const baseY = 0.62;
+
+      for (let i = 0; i < numStages; i++) {
+        const cy = baseY + i * stageHeight + stageHeight / 2;
+        const aL = scArmRefs.current[i * 4];
+        const bL = scArmRefs.current[i * 4 + 1];
+        const aR = scArmRefs.current[i * 4 + 2];
+        const bR = scArmRefs.current[i * 4 + 3];
+        if (aL) {
+          aL.position.set(0, cy, 0.45);
+          aL.rotation.z = theta;
+        }
+        if (bL) {
+          bL.position.set(0, cy, 0.45);
+          bL.rotation.z = -theta;
+        }
+        if (aR) {
+          aR.position.set(0, cy, -0.45);
+          aR.rotation.z = theta;
+        }
+        if (bR) {
+          bR.position.set(0, cy, -0.45);
+          bR.rotation.z = -theta;
+        }
+      }
+
+      const platformY = baseY + totalStackHeight;
+      if (scPlatformRef.current) scPlatformRef.current.position.y = platformY;
+      if (scHydRodRef.current) {
+        scHydRodRef.current.scale.set(1, Math.max(0.5, totalStackHeight * 0.85), 1);
+        scHydRodRef.current.position.set(0, baseY + totalStackHeight * 0.42, 0);
+      }
+
+      liveHeightMeters = st.scHeight;
+      if (laserGroupRef.current && laserBeamRef.current && laserRingRef.current) {
+        laserGroupRef.current.position.set(1.75, 0, 0.78);
+        laserBeamRef.current.scale.set(1, platformY, 1);
+        laserBeamRef.current.position.y = platformY / 2;
+        laserRingRef.current.position.y = platformY;
+      }
+    }
+
+    // Smooth camera transition for presets
+    if (st.camTransitioning && orbitRef.current) {
+      camera.position.lerp(st.targetCamPos, 0.08);
+      orbitRef.current.target.lerp(st.targetOrbit, 0.08);
+      if (
+        camera.position.distanceTo(st.targetCamPos) < 0.08 &&
+        orbitRef.current.target.distanceTo(st.targetOrbit) < 0.08
+      ) {
+        st.camTransitioning = false;
+      }
+    }
+
+    frameCount.current++;
+    if (frameCount.current % 6 === 0 && onCalculatedHeight) {
+      onCalculatedHeight(Number(liveHeightMeters.toFixed(1)));
+    }
+  });
+
+  const sBaseBoomLen = 5.2;
+  const sTeleBoomLen = 4.6;
+  const zLowerLen = 4.2;
+  const zUpperLen = 4.0;
+
+  return (
+    <>
+      <color attach="background" args={['#070D17']} />
+      <fogExp2 attach="fog" args={['#070D17', 0.015]} />
+
+      {/* Warehouse Studio Lighting & Reflections */}
+      <Environment preset="warehouse" />
+      <hemisphereLight args={[0x7dd3fc, 0x0b1220, 0.65]} />
+      <directionalLight
+        position={[14, 24, 14]}
+        intensity={1.9}
+        castShadow
+        shadow-mapSize-width={1024}
+        shadow-mapSize-height={1024}
+        shadow-camera-near={2}
+        shadow-camera-far={65}
+        shadow-camera-left={-16}
+        shadow-camera-right={16}
+        shadow-camera-top={16}
+        shadow-camera-bottom={-16}
+      />
+      <pointLight position={[-10, 8, -10]} intensity={2.4} distance={32} color={0x0066ff} />
+      <pointLight position={[8, 3, 9]} intensity={1.4} distance={22} color={0xf59e0b} />
+
+      <WorkshopFloor />
+      <ContactShadows position={[0, 0.012, 0]} opacity={0.7} scale={22} blur={1.8} far={9} />
+
+      {/* 1. S-BOOM LIFT (26m–45m) */}
+      <group visible={controls.machineType === 's-boom'}>
+        <mesh position={[0, 0.65, 0]} castShadow material={mats.matDarkSteel}>
+          <boxGeometry args={[3.4, 0.45, 2.2]} />
+        </mesh>
+        {(
+          [
+            [-1.35, 0.55, 1.25],
+            [1.35, 0.55, 1.25],
+            [-1.35, 0.55, -1.25],
+            [1.35, 0.55, -1.25],
+          ] as [number, number, number][]
+        ).map((pos, i) => (
+          <WheelMesh
+            key={i}
+            position={pos}
+            radius={0.55}
+            width={0.42}
+            tireMat={mats.matTire}
+            hubMat={mats.matYellow}
+            darkSteelMat={mats.matDarkSteel}
+          />
+        ))}
+        <mesh position={[0, 0.98, 0]} material={mats.matDarkSteel}>
+          <cylinderGeometry args={[0.85, 0.9, 0.25, 24]} />
+        </mesh>
+
+        <group ref={sTurntableRef} position={[0, 1.1, 0]}>
+          <mesh position={[-0.3, 0.5, 0]} castShadow material={mats.matHlcBlue}>
+            <boxGeometry args={[2.8, 0.95, 2.0]} />
+          </mesh>
+          <mesh position={[-0.3, 0.72, 0]} material={mats.matRed}>
+            <boxGeometry args={[1.9, 0.16, 2.04]} />
+          </mesh>
+          <mesh position={[-1.55, 0.48, 0]} castShadow material={mats.matDarkSteel}>
+            <boxGeometry args={[0.85, 0.85, 2.05]} />
+          </mesh>
+          <mesh position={[-1.2, 1.06, 0.7]} material={mats.matBeacon}>
+            <cylinderGeometry args={[0.08, 0.1, 0.18, 12]} />
+          </mesh>
+
+          <group ref={sBoomPivotRef} position={[-0.6, 0.95, 0]}>
+            <mesh position={[sBaseBoomLen / 2, 0, 0]} castShadow material={mats.matHlcBlue}>
+              <boxGeometry args={[sBaseBoomLen, 0.42, 0.42]} />
+            </mesh>
+            <mesh position={[1.2, -0.35, 0]} rotation={[0, 0, -Math.PI / 2.6]} material={mats.matDarkSteel}>
+              <cylinderGeometry args={[0.11, 0.11, 2.2, 12]} />
+            </mesh>
+            <mesh position={[1.8, -0.15, 0]} rotation={[0, 0, -Math.PI / 2.6]} material={mats.matChrome}>
+              <cylinderGeometry args={[0.065, 0.065, 2.0, 12]} />
+            </mesh>
+
+            <group ref={sTeleGroupRef}>
+              <mesh
+                position={[sBaseBoomLen - sTeleBoomLen / 2 + 0.3, 0, 0]}
+                castShadow
+                material={mats.matChrome}
+              >
+                <boxGeometry args={[sTeleBoomLen, 0.3, 0.3]} />
+              </mesh>
+              <group ref={sTipGroupRef} position={[sBaseBoomLen + 0.45, 0, 0]}>
+                <mesh position={[0.45, 0.05, 0]} material={mats.matRed}>
+                  <boxGeometry args={[1.1, 0.16, 0.16]} />
+                </mesh>
+                <group ref={sBasketRef} position={[1.2, 0.05, 0]}>
+                  <SafetyBasket w={1.5} d={0.95} h={1.05} mats={mats} />
+                </group>
+              </group>
+            </group>
+          </group>
+        </group>
+      </group>
+
+      {/* 2. Z-BOOM LIFT (16m–24m) */}
+      <group visible={controls.machineType === 'z-boom'}>
+        <mesh position={[0, 0.58, 0]} castShadow material={mats.matDarkSteel}>
+          <boxGeometry args={[2.8, 0.4, 1.95]} />
+        </mesh>
+        {(
+          [
+            [-1.05, 0.46, 1.08],
+            [1.05, 0.46, 1.08],
+            [-1.05, 0.46, -1.08],
+            [1.05, 0.46, -1.08],
+          ] as [number, number, number][]
+        ).map((pos, i) => (
+          <WheelMesh
+            key={i}
+            position={pos}
+            radius={0.46}
+            width={0.36}
+            tireMat={mats.matTire}
+            hubMat={mats.matRed}
+            darkSteelMat={mats.matDarkSteel}
+          />
+        ))}
+
+        <group ref={zTurntableRef} position={[0, 0.9, 0]}>
+          <mesh position={[-0.2, 0.45, 0]} castShadow material={mats.matHlcBlue}>
+            <boxGeometry args={[2.1, 0.85, 1.75]} />
+          </mesh>
+          <mesh position={[-0.9, 0.96, 0.6]} material={mats.matBeacon}>
+            <cylinderGeometry args={[0.075, 0.095, 0.16, 12]} />
+          </mesh>
+
+          <group ref={zLowerPivotRef} position={[-0.4, 0.75, 0]}>
+            <mesh position={[zLowerLen / 2, 0, 0]} castShadow material={mats.matHlcBlue}>
+              <boxGeometry args={[zLowerLen, 0.32, 0.32]} />
+            </mesh>
+            <mesh position={[zLowerLen, 0, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.matRed}>
+              <cylinderGeometry args={[0.24, 0.24, 0.44, 16]} />
+            </mesh>
+
+            <group ref={zUpperPivotRef} position={[zLowerLen, 0, 0]}>
+              <mesh position={[zUpperLen / 2, 0, 0]} castShadow material={mats.matCyan}>
+                <boxGeometry args={[zUpperLen, 0.26, 0.26]} />
+              </mesh>
+              <group ref={zTipGroupRef} position={[zUpperLen, 0, 0]}>
+                <mesh position={[0.42, 0, 0]} material={mats.matRed}>
+                  <boxGeometry args={[0.95, 0.14, 0.14]} />
+                </mesh>
+                <group ref={zBasketRef} position={[1.15, 0, 0]}>
+                  <SafetyBasket w={1.4} d={0.9} h={1.0} mats={mats} />
+                </group>
+              </group>
+            </group>
+          </group>
+        </group>
+
+        {/* Workshop Obstacle Beam for Z-Boom Clearance */}
+        <group>
+          <mesh position={[3.2, 1.9, -2.0]}>
+            <boxGeometry args={[0.35, 3.8, 0.35]} />
+            <meshStandardMaterial color={0x0ea5e9} transparent opacity={0.22} />
+          </mesh>
+          <mesh position={[3.2, 1.9, 2.0]}>
+            <boxGeometry args={[0.35, 3.8, 0.35]} />
+            <meshStandardMaterial color={0x0ea5e9} transparent opacity={0.22} />
+          </mesh>
+          <mesh position={[3.2, 3.8, 0]}>
+            <boxGeometry args={[0.45, 0.45, 4.4]} />
+            <meshStandardMaterial color={0xf59e0b} transparent opacity={0.28} />
+          </mesh>
+        </group>
+      </group>
+
+      {/* 3. SCISSOR LIFT (8m–16m) */}
+      <group visible={controls.machineType === 'scissor'}>
+        <mesh position={[0, 0.42, 0]} castShadow material={mats.matHlcBlue}>
+          <boxGeometry args={[2.6, 0.38, 1.35]} />
+        </mesh>
+        <mesh position={[0, 0.48, 0]} material={mats.matRed}>
+          <boxGeometry args={[2.64, 0.12, 1.38]} />
+        </mesh>
+        {(
+          [
+            [-0.95, 0.26, 0.72],
+            [0.95, 0.26, 0.72],
+            [-0.95, 0.26, -0.72],
+            [0.95, 0.26, -0.72],
+          ] as [number, number, number][]
+        ).map((pos, i) => (
+          <WheelMesh
+            key={i}
+            position={pos}
+            radius={0.26}
+            width={0.2}
+            tireMat={mats.matNonMarkingTire}
+            hubMat={mats.matYellow}
+            darkSteelMat={mats.matDarkSteel}
+          />
+        ))}
+
+        {/* 4-Stage X-Scissor Arms */}
+        {Array.from({ length: numStages }).map((_, i) => (
+          <React.Fragment key={i}>
+            <mesh
+              ref={(el) => {
+                scArmRefs.current[i * 4] = el;
+              }}
+              castShadow
+              material={mats.matDarkSteel}
+            >
+              <boxGeometry args={[armLen, 0.09, 0.07]} />
+            </mesh>
+            <mesh
+              ref={(el) => {
+                scArmRefs.current[i * 4 + 1] = el;
+              }}
+              castShadow
+              material={mats.matCyan}
+            >
+              <boxGeometry args={[armLen, 0.09, 0.07]} />
+            </mesh>
+            <mesh
+              ref={(el) => {
+                scArmRefs.current[i * 4 + 2] = el;
+              }}
+              castShadow
+              material={mats.matDarkSteel}
+            >
+              <boxGeometry args={[armLen, 0.09, 0.07]} />
+            </mesh>
+            <mesh
+              ref={(el) => {
+                scArmRefs.current[i * 4 + 3] = el;
+              }}
+              castShadow
+              material={mats.matCyan}
+            >
+              <boxGeometry args={[armLen, 0.09, 0.07]} />
+            </mesh>
+          </React.Fragment>
+        ))}
+
+        <mesh ref={scHydRodRef} material={mats.matChrome}>
+          <cylinderGeometry args={[0.06, 0.06, 1, 10]} />
+        </mesh>
+
+        <group ref={scPlatformRef}>
+          <SafetyBasket w={2.55} d={1.3} h={1.1} mats={mats} />
+          <mesh position={[1.1, 1.2, 0.55]} material={mats.matBeacon}>
+            <cylinderGeometry args={[0.065, 0.08, 0.14, 12]} />
+          </mesh>
+        </group>
+      </group>
+
+      {/* VIRTUAL LASER HEIGHT GAUGE (Bloom Emissive) */}
+      <group ref={laserGroupRef}>
+        <mesh ref={laserBeamRef}>
+          <cylinderGeometry args={[0.025, 0.025, 1, 8]} />
+          <meshBasicMaterial color={[0.2, 2.2, 2.6]} toneMapped={false} />
+        </mesh>
+        <mesh ref={laserRingRef} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.18, 0.26, 24]} />
+          <meshBasicMaterial color={[0.2, 2.2, 2.6]} side={THREE.DoubleSide} toneMapped={false} />
+        </mesh>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]}>
+          <ringGeometry args={[0.22, 0.3, 24]} />
+          <meshBasicMaterial color={[0.1, 1.8, 2.4]} side={THREE.DoubleSide} toneMapped={false} />
+        </mesh>
+      </group>
+
+      <OrbitControls
+        ref={orbitRef}
+        enableDamping
+        dampingFactor={0.06}
+        maxPolarAngle={Math.PI / 2 - 0.03}
+        minDistance={4.2}
+        maxDistance={38}
+        autoRotate={controls.autoOrbit}
+        autoRotateSpeed={0.9}
+        onStart={() => {
+          animState.current.camTransitioning = false;
+        }}
+      />
+
+      <EffectComposer>
+        <Bloom luminanceThreshold={1} intensity={0.4} mipmapBlur />
+      </EffectComposer>
+    </>
+  );
+};
+
 export const ThreeStage: React.FC<ThreeStageProps> = ({
   controls,
+  cameraPreset = 'overview',
   onCalculatedHeight,
   resetCameraSignal = 0,
 }) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const controlsRef = useRef<ThreeControlState>(controls);
-  controlsRef.current = controls;
-
-  const onCalculatedHeightRef = useRef(onCalculatedHeight);
-  onCalculatedHeightRef.current = onCalculatedHeight;
-
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
-  const orbitRef = useRef<OrbitControls | null>(null);
-
-  // Reset camera when requested or machine changes
-  useEffect(() => {
-    if (!cameraRef.current || !orbitRef.current) return;
-    const cam = cameraRef.current;
-    const orbit = orbitRef.current;
-    if (controls.machineType === 'scissor') {
-      cam.position.set(8.5, 6.2, 9.5);
-      orbit.target.set(0, 2.8, 0);
-    } else if (controls.machineType === 'z-boom') {
-      cam.position.set(11.5, 7.5, 12.5);
-      orbit.target.set(1.2, 3.6, 0);
-    } else {
-      cam.position.set(13.5, 8.2, 13.5);
-      orbit.target.set(1.5, 4.2, 0);
-    }
-    orbit.update();
-  }, [controls.machineType, resetCameraSignal]);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const width = container.clientWidth || window.innerWidth;
-    const height = container.clientHeight || 600;
-
-    // Scene
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x060d1a);
-    scene.fog = new THREE.FogExp2(0x060d1a, 0.016);
-
-    // Camera
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 180);
-    camera.position.set(13.5, 8.2, 13.5);
-    cameraRef.current = camera;
-
-    // Renderer
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
-    renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
-    container.appendChild(renderer.domElement);
-
-    // OrbitControls
-    const orbit = new OrbitControls(camera, renderer.domElement);
-    orbit.enableDamping = true;
-    orbit.dampingFactor = 0.06;
-    orbit.maxPolarAngle = Math.PI / 2 - 0.03;
-    orbit.minDistance = 4.5;
-    orbit.maxDistance = 38;
-    orbit.target.set(1.5, 4.0, 0);
-    orbitRef.current = orbit;
-
-    // Lighting (Industrial Cyber-Precision)
-    const hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x0b192c, 0.95);
-    scene.add(hemiLight);
-
-    const dirLight = new THREE.DirectionalLight(0xffffff, 2.1);
-    dirLight.position.set(14, 24, 14);
-    dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 1024;
-    dirLight.shadow.mapSize.height = 1024;
-    dirLight.shadow.camera.near = 2;
-    dirLight.shadow.camera.far = 65;
-    const d = 16;
-    dirLight.shadow.camera.left = -d;
-    dirLight.shadow.camera.right = d;
-    dirLight.shadow.camera.top = d;
-    dirLight.shadow.camera.bottom = -d;
-    scene.add(dirLight);
-
-    const blueRimLight = new THREE.PointLight(0x0066ff, 3.2, 32);
-    blueRimLight.position.set(-10, 8, -10);
-    scene.add(blueRimLight);
-
-    const amberAccentLight = new THREE.PointLight(0xf59e0b, 1.8, 22);
-    amberAccentLight.position.set(8, 3, 9);
-    scene.add(amberAccentLight);
-
-    // Workshop Ground & Glowing Coordinate Grid
-    const groundGeo = new THREE.PlaneGeometry(120, 120);
-    const groundMat = new THREE.MeshStandardMaterial({
-      color: 0x071122,
-      roughness: 0.85,
-      metalness: 0.2,
-    });
-    const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    scene.add(ground);
-
-    const primaryGrid = new THREE.GridHelper(60, 60, 0x0ea5e9, 0x0f2744);
-    primaryGrid.position.y = 0.01;
-    (primaryGrid.material as THREE.Material).transparent = true;
-    (primaryGrid.material as THREE.Material).opacity = 0.45;
-    scene.add(primaryGrid);
-
-    const fineGrid = new THREE.GridHelper(20, 40, 0x0066ff, 0x0b1e38);
-    fineGrid.position.y = 0.015;
-    (fineGrid.material as THREE.Material).transparent = true;
-    (fineGrid.material as THREE.Material).opacity = 0.35;
-    scene.add(fineGrid);
-
-    // Safety Pad Ring
-    const outerRing = new THREE.Mesh(
-      new THREE.RingGeometry(3.2, 3.32, 64),
-      new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
-    );
-    outerRing.rotation.x = -Math.PI / 2;
-    outerRing.position.y = 0.025;
-    scene.add(outerRing);
-
-    const innerRing = new THREE.Mesh(
-      new THREE.RingGeometry(2.4, 2.46, 64),
-      new THREE.MeshBasicMaterial({ color: 0x0ea5e9, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
-    );
-    innerRing.rotation.x = -Math.PI / 2;
-    innerRing.position.y = 0.025;
-    scene.add(innerRing);
-
-    // Shared Industrial Materials
-    const matHlcBlue = new THREE.MeshStandardMaterial({ color: 0x0066ff, metalness: 0.45, roughness: 0.32 });
-    const matCyan = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.4, roughness: 0.35 });
-    const matRed = new THREE.MeshStandardMaterial({ color: 0xef4444, metalness: 0.4, roughness: 0.32 });
-    const matYellow = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.35, roughness: 0.36 });
-    const matDarkSteel = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.72, roughness: 0.42 });
-    const matChrome = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.94, roughness: 0.08 });
-    const matTire = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.1, roughness: 0.88 });
-    const matNonMarkingTire = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.1, roughness: 0.78 });
-    const matBeacon = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 1.6,
-      roughness: 0.2,
-    });
-
-    // Helper: Build Heavy-Duty Wheel
-    const createWheel = (radius: number, width: number, tireMat: THREE.Material, hubMat: THREE.Material) => {
-      const wheelGroup = new THREE.Group();
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 24), tireMat);
-      tire.rotation.x = Math.PI / 2;
-      tire.castShadow = true;
-      tire.receiveShadow = true;
-      wheelGroup.add(tire);
-
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.56, radius * 0.56, width + 0.04, 16), hubMat);
-      rim.rotation.x = Math.PI / 2;
-      wheelGroup.add(rim);
-
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.22, radius * 0.22, width + 0.08, 12), matDarkSteel);
-      cap.rotation.x = Math.PI / 2;
-      wheelGroup.add(cap);
-      return wheelGroup;
-    };
-
-    // Helper: Build Safety Basket (Giỏ nâng an toàn)
-    const createSafetyBasket = (w: number, d: number, h: number) => {
-      const basket = new THREE.Group();
-      // Floor
-      const floor = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), matDarkSteel);
-      floor.castShadow = true;
-      basket.add(floor);
-
-      // Toe-board
-      const toeMat = matYellow;
-      const toeF = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, 0.04), toeMat);
-      toeF.position.set(0, 0.12, d / 2 - 0.02);
-      const toeB = toeF.clone();
-      toeB.position.z = -d / 2 + 0.02;
-      const toeL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.16, d), toeMat);
-      toeL.position.set(-w / 2 + 0.02, 0.12, 0);
-      const toeR = toeL.clone();
-      toeR.position.x = w / 2 - 0.02;
-      basket.add(toeF, toeB, toeL, toeR);
-
-      // Corner Posts & Guardrails
-      const railMat = matYellow;
-      const postGeo = new THREE.CylinderGeometry(0.028, 0.028, h, 8);
-      const corners = [
-        [-w / 2 + 0.04, -d / 2 + 0.04],
-        [w / 2 - 0.04, -d / 2 + 0.04],
-        [-w / 2 + 0.04, d / 2 - 0.04],
-        [w / 2 - 0.04, d / 2 - 0.04],
-      ];
-      corners.forEach(([cx, cz]) => {
-        const post = new THREE.Mesh(postGeo, railMat);
-        post.position.set(cx, h / 2 + 0.05, cz);
-        post.castShadow = true;
-        basket.add(post);
-      });
-
-      // Top & Mid Rails
-      [h, h * 0.55].forEach((ry) => {
-        const railF = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, w, 8), railMat);
-        railF.rotation.z = Math.PI / 2;
-        railF.position.set(0, ry + 0.05, d / 2 - 0.04);
-        const railB = railF.clone();
-        railB.position.z = -d / 2 + 0.04;
-
-        const railL = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, d, 8), railMat);
-        railL.rotation.x = Math.PI / 2;
-        railL.position.set(-w / 2 + 0.04, ry + 0.05, 0);
-        const railR = railL.clone();
-        railR.position.x = w / 2 - 0.04;
-
-        basket.add(railF, railB, railL, railR);
-      });
-
-      // Control Console Box inside basket
-      const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.24), matHlcBlue);
-      consoleBox.position.set(w / 2 - 0.22, h * 0.85, 0);
-      basket.add(consoleBox);
-
-      return basket;
-    };
-
-    const beacons: THREE.Mesh[] = [];
-
-    // =========================================================================
-    // 1. S-BOOM LIFT (Cần thẳng 26m–45m)
-    // =========================================================================
-    const sBoomRoot = new THREE.Group();
-    scene.add(sBoomRoot);
-
-    // Chassis
-    const sChassis = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.45, 2.2), matDarkSteel);
-    sChassis.position.y = 0.65;
-    sChassis.castShadow = true;
-    sBoomRoot.add(sChassis);
-
-    // 4 Heavy-Duty Off-road Wheels
-    [
-      [-1.35, 0.55, 1.25],
-      [1.35, 0.55, 1.25],
-      [-1.35, 0.55, -1.25],
-      [1.35, 0.55, -1.25],
-    ].forEach(([wx, wy, wz]) => {
-      const wheel = createWheel(0.55, 0.42, matTire, matYellow);
-      wheel.position.set(wx, wy, wz);
-      sBoomRoot.add(wheel);
-    });
-
-    // Slew Ring
-    const sSlew = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.9, 0.25, 24), matDarkSteel);
-    sSlew.position.y = 0.98;
-    sBoomRoot.add(sSlew);
-
-    // Turntable
-    const sTurntable = new THREE.Group();
-    sTurntable.position.y = 1.1;
-    sBoomRoot.add(sTurntable);
-
-    const sBody = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.95, 2.0), matHlcBlue);
-    sBody.position.set(-0.3, 0.5, 0);
-    sBody.castShadow = true;
-    sTurntable.add(sBody);
-
-    // Red HLC Accent Stripe on engine cowling
-    const sStripe = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.16, 2.04), matRed);
-    sStripe.position.set(-0.3, 0.72, 0);
-    sTurntable.add(sStripe);
-
-    // Counterweight
-    const sCounterweight = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 2.05), matDarkSteel);
-    sCounterweight.position.set(-1.55, 0.48, 0);
-    sCounterweight.castShadow = true;
-    sTurntable.add(sCounterweight);
-
-    // Warning Beacon
-    const sBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.18, 12), matBeacon);
-    sBeacon.position.set(-1.2, 1.06, 0.7);
-    sTurntable.add(sBeacon);
-    beacons.push(sBeacon);
-
-    // Boom Pivot
-    const sBoomPivot = new THREE.Group();
-    sBoomPivot.position.set(-0.6, 0.95, 0);
-    sTurntable.add(sBoomPivot);
-
-    // Base Boom Section (length 5.2)
-    const sBaseBoomLen = 5.2;
-    const sBaseBoom = new THREE.Mesh(new THREE.BoxGeometry(sBaseBoomLen, 0.42, 0.42), matHlcBlue);
-    sBaseBoom.position.set(sBaseBoomLen / 2, 0, 0);
-    sBaseBoom.castShadow = true;
-    sBoomPivot.add(sBaseBoom);
-
-    // Hydraulic Lift Cylinder (connecting turntable to boom)
-    const sCylBody = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 2.2, 12), matDarkSteel);
-    sCylBody.rotation.z = -Math.PI / 2.6;
-    sCylBody.position.set(1.2, -0.35, 0);
-    sBoomPivot.add(sCylBody);
-
-    const sCylRod = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 2.0, 12), matChrome);
-    sCylRod.rotation.z = -Math.PI / 2.6;
-    sCylRod.position.set(1.8, -0.15, 0);
-    sBoomPivot.add(sCylRod);
-
-    // Telescopic Inner Boom (slides out along X)
-    const sTeleGroup = new THREE.Group();
-    sBoomPivot.add(sTeleGroup);
-
-    const sTeleBoomLen = 4.6;
-    const sTeleBoom = new THREE.Mesh(new THREE.BoxGeometry(sTeleBoomLen, 0.3, 0.3), matChrome);
-    sTeleBoom.position.set(sBaseBoomLen - sTeleBoomLen / 2 + 0.3, 0, 0);
-    sTeleBoom.castShadow = true;
-    sTeleGroup.add(sTeleBoom);
-
-    // Jib + Self-Leveling Basket at tip of telescopic boom
-    const sTipGroup = new THREE.Group();
-    sTipGroup.position.set(sBaseBoomLen + 0.45, 0, 0);
-    sTeleGroup.add(sTipGroup);
-
-    const sJib = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.16, 0.16), matRed);
-    sJib.position.set(0.45, 0.05, 0);
-    sTipGroup.add(sJib);
-
-    const sBasket = createSafetyBasket(1.5, 0.95, 1.05);
-    sBasket.position.set(1.2, 0.05, 0);
-    sTipGroup.add(sBasket);
-
-    // =========================================================================
-    // 2. Z-BOOM LIFT (Gấp khúc 16m–24m) + Obstacle Reference
-    // =========================================================================
-    const zBoomRoot = new THREE.Group();
-    scene.add(zBoomRoot);
-
-    const zChassis = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.4, 1.95), matDarkSteel);
-    zChassis.position.y = 0.58;
-    zChassis.castShadow = true;
-    zBoomRoot.add(zChassis);
-
-    [
-      [-1.05, 0.46, 1.08],
-      [1.05, 0.46, 1.08],
-      [-1.05, 0.46, -1.08],
-      [1.05, 0.46, -1.08],
-    ].forEach(([wx, wy, wz]) => {
-      const wheel = createWheel(0.46, 0.36, matTire, matRed);
-      wheel.position.set(wx, wy, wz);
-      zBoomRoot.add(wheel);
-    });
-
-    const zTurntable = new THREE.Group();
-    zTurntable.position.y = 0.9;
-    zBoomRoot.add(zTurntable);
-
-    const zBody = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.85, 1.75), matHlcBlue);
-    zBody.position.set(-0.2, 0.45, 0);
-    zBody.castShadow = true;
-    zTurntable.add(zBody);
-
-    const zBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.095, 0.16, 12), matBeacon);
-    zBeacon.position.set(-0.9, 0.96, 0.6);
-    zTurntable.add(zBeacon);
-    beacons.push(zBeacon);
-
-    // Lower Z-Arm Pivot
-    const zLowerPivot = new THREE.Group();
-    zLowerPivot.position.set(-0.4, 0.75, 0);
-    zTurntable.add(zLowerPivot);
-
-    const zLowerLen = 4.2;
-    const zLowerArm = new THREE.Mesh(new THREE.BoxGeometry(zLowerLen, 0.32, 0.32), matHlcBlue);
-    zLowerArm.position.set(zLowerLen / 2, 0, 0);
-    zLowerArm.castShadow = true;
-    zLowerPivot.add(zLowerArm);
-
-    const zKnuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.44, 16), matRed);
-    zKnuckle.rotation.x = Math.PI / 2;
-    zKnuckle.position.set(zLowerLen, 0, 0);
-    zLowerPivot.add(zKnuckle);
-
-    // Upper Z-Arm Pivot
-    const zUpperPivot = new THREE.Group();
-    zUpperPivot.position.set(zLowerLen, 0, 0);
-    zLowerPivot.add(zUpperPivot);
-
-    const zUpperLen = 4.0;
-    const zUpperArm = new THREE.Mesh(new THREE.BoxGeometry(zUpperLen, 0.26, 0.26), matCyan);
-    zUpperArm.position.set(zUpperLen / 2, 0, 0);
-    zUpperArm.castShadow = true;
-    zUpperPivot.add(zUpperArm);
-
-    // Jib + Basket
-    const zTipGroup = new THREE.Group();
-    zTipGroup.position.set(zUpperLen, 0, 0);
-    zUpperPivot.add(zTipGroup);
-
-    const zJib = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.14), matRed);
-    zJib.position.set(0.42, 0, 0);
-    zTipGroup.add(zJib);
-
-    const zBasket = createSafetyBasket(1.4, 0.9, 1.0);
-    zBasket.position.set(1.15, 0, 0);
-    zTipGroup.add(zBasket);
-
-    // Translucent Workshop Obstacle Beam (to demonstrate Z-Boom clearance)
-    const obstacleGroup = new THREE.Group();
-    const pillarL = new THREE.Mesh(
-      new THREE.BoxGeometry(0.35, 3.8, 0.35),
-      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.22, wireframe: false })
-    );
-    pillarL.position.set(3.2, 1.9, -2.0);
-    const pillarR = pillarL.clone();
-    pillarR.position.set(3.2, 1.9, 2.0);
-    const crossBeam = new THREE.Mesh(
-      new THREE.BoxGeometry(0.45, 0.45, 4.4),
-      new THREE.MeshStandardMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.28 })
-    );
-    crossBeam.position.set(3.2, 3.8, 0);
-    obstacleGroup.add(pillarL, pillarR, crossBeam);
-    zBoomRoot.add(obstacleGroup);
-
-    // =========================================================================
-    // 3. SCISSOR LIFT (Cắt kéo 8m–16m) + Virtual Laser Height Gauge
-    // =========================================================================
-    const scissorRoot = new THREE.Group();
-    scene.add(scissorRoot);
-
-    const scChassis = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.38, 1.35), matHlcBlue);
-    scChassis.position.y = 0.42;
-    scChassis.castShadow = true;
-    scissorRoot.add(scChassis);
-
-    const scRedStripe = new THREE.Mesh(new THREE.BoxGeometry(2.64, 0.12, 1.38), matRed);
-    scRedStripe.position.y = 0.48;
-    scissorRoot.add(scRedStripe);
-
-    [
-      [-0.95, 0.26, 0.72],
-      [0.95, 0.26, 0.72],
-      [-0.95, 0.26, -0.72],
-      [0.95, 0.26, -0.72],
-    ].forEach(([wx, wy, wz]) => {
-      const wheel = createWheel(0.26, 0.2, matNonMarkingTire, matYellow);
-      wheel.position.set(wx, wy, wz);
-      scissorRoot.add(wheel);
-    });
-
-    // 4-Stage X-Scissor Linkage
-    const numStages = 4;
-    const armLen = 2.15;
-    const scissorArmPairs: {
-      armA_L: THREE.Mesh;
-      armB_L: THREE.Mesh;
-      armA_R: THREE.Mesh;
-      armB_R: THREE.Mesh;
-    }[] = [];
-
-    const armGeo = new THREE.BoxGeometry(armLen, 0.09, 0.07);
-    for (let i = 0; i < numStages; i++) {
-      const armA_L = new THREE.Mesh(armGeo, matDarkSteel);
-      const armB_L = new THREE.Mesh(armGeo, matCyan);
-      const armA_R = new THREE.Mesh(armGeo, matDarkSteel);
-      const armB_R = new THREE.Mesh(armGeo, matCyan);
-      armA_L.castShadow = true;
-      armB_L.castShadow = true;
-      armA_R.castShadow = true;
-      armB_R.castShadow = true;
-      scissorRoot.add(armA_L, armB_L, armA_R, armB_R);
-      scissorArmPairs.push({ armA_L, armB_L, armA_R, armB_R });
-    }
-
-    // Hydraulic Cylinder inside Scissor
-    const scHydRod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1, 10), matChrome);
-    scissorRoot.add(scHydRod);
-
-    // Scissor Platform Basket
-    const scPlatform = createSafetyBasket(2.55, 1.3, 1.1);
-    scissorRoot.add(scPlatform);
-
-    const scBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.08, 0.14, 12), matBeacon);
-    scBeacon.position.set(1.1, 1.2, 0.55);
-    scPlatform.add(scBeacon);
-    beacons.push(scBeacon);
-
-    // Virtual Laser Height Gauge (Thước đo laser ảo)
-    const laserGroup = new THREE.Group();
-    scene.add(laserGroup);
-
-    const laserMat = new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
-      transparent: true,
-      opacity: 0.85,
-    });
-    const laserBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 8), laserMat);
-    laserGroup.add(laserBeam);
-
-    const laserTargetRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.18, 0.25, 24),
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide })
-    );
-    laserTargetRing.rotation.x = -Math.PI / 2;
-    laserGroup.add(laserTargetRing);
-
-    const laserGroundRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.22, 0.3, 24),
-      new THREE.MeshBasicMaterial({ color: 0x0ea5e9, side: THREE.DoubleSide })
-    );
-    laserGroundRing.rotation.x = -Math.PI / 2;
-    laserGroundRing.position.y = 0.03;
-    laserGroup.add(laserGroundRing);
-
-    // Smooth Interpolation State
-    const animState = {
-      sAngle: controlsRef.current.sBoomAngle,
-      sExtend: controlsRef.current.sBoomExtend,
-      sRot: controlsRef.current.sBoomRotate,
-      zLower: controlsRef.current.zLowerAngle,
-      zUpper: controlsRef.current.zUpperAngle,
-      zRot: controlsRef.current.zRotate,
-      scHeight: controlsRef.current.scissorHeight,
-    };
-
-    let animId = 0;
-    let frameCount = 0;
-    const clock = new THREE.Clock();
-
-    const animate = () => {
-      animId = requestAnimationFrame(animate);
-      const elapsed = clock.getElapsedTime();
-      const target = controlsRef.current;
-
-      // Smooth lerp for 60fps hydraulic feel
-      const lerpFactor = 0.1;
-      animState.sAngle += (target.sBoomAngle - animState.sAngle) * lerpFactor;
-      animState.sExtend += (target.sBoomExtend - animState.sExtend) * lerpFactor;
-      animState.sRot += (target.sBoomRotate - animState.sRot) * lerpFactor;
-      animState.zLower += (target.zLowerAngle - animState.zLower) * lerpFactor;
-      animState.zUpper += (target.zUpperAngle - animState.zUpper) * lerpFactor;
-      animState.zRot += (target.zRotate - animState.zRot) * lerpFactor;
-      animState.scHeight += (target.scissorHeight - animState.scHeight) * lerpFactor;
-
-      // Toggle visibility
-      sBoomRoot.visible = target.machineType === 's-boom';
-      zBoomRoot.visible = target.machineType === 'z-boom';
-      scissorRoot.visible = target.machineType === 'scissor';
-
-      // Pulse warning beacons
-      const pulse = 1.1 + Math.sin(elapsed * 5.5) * 0.85;
-      beacons.forEach((b) => {
-        (b.material as THREE.MeshStandardMaterial).emissiveIntensity = pulse;
-      });
-
-      let liveHeightMeters = 0;
-
-      if (target.machineType === 's-boom') {
-        sTurntable.rotation.y = THREE.MathUtils.degToRad(animState.sRot);
-        const pitchRad = THREE.MathUtils.degToRad(animState.sAngle);
-        sBoomPivot.rotation.z = pitchRad;
-        // Self-leveling basket
-        sTipGroup.rotation.z = -pitchRad;
-
-        const extOffset = (animState.sExtend / 100) * 3.8;
-        sTeleGroup.position.x = extOffset;
-
-        // Calculate world basket height -> map to real 26m-45m scale
-        const tipWorldPos = new THREE.Vector3();
-        sBasket.getWorldPosition(tipWorldPos);
-        liveHeightMeters = Math.max(2.5, Math.min(45, tipWorldPos.y * 3.6));
-
-        // Position Laser Gauge under S-Boom basket
-        laserGroup.position.set(tipWorldPos.x, 0, tipWorldPos.z);
-        const beamH = Math.max(0.2, tipWorldPos.y);
-        laserBeam.scale.set(1, beamH, 1);
-        laserBeam.position.y = beamH / 2;
-        laserTargetRing.position.y = beamH;
-      } else if (target.machineType === 'z-boom') {
-        zTurntable.rotation.y = THREE.MathUtils.degToRad(animState.zRot);
-        const lowerRad = THREE.MathUtils.degToRad(animState.zLower);
-        const upperWorldRad = THREE.MathUtils.degToRad(animState.zUpper);
-        zLowerPivot.rotation.z = lowerRad;
-        zUpperPivot.rotation.z = upperWorldRad - lowerRad;
-        // Self-leveling basket
-        zTipGroup.rotation.z = -upperWorldRad;
-
-        const tipWorldPos = new THREE.Vector3();
-        zBasket.getWorldPosition(tipWorldPos);
-        liveHeightMeters = Math.max(2.0, Math.min(24, tipWorldPos.y * 2.55));
-
-        laserGroup.position.set(tipWorldPos.x, 0, tipWorldPos.z);
-        const beamH = Math.max(0.2, tipWorldPos.y);
-        laserBeam.scale.set(1, beamH, 1);
-        laserBeam.position.y = beamH / 2;
-        laserTargetRing.position.y = beamH;
-      } else {
-        // Scissor Lift Kinematics (2m..16m mapped to 0.7m..6.8m 3D height)
-        const normalized = Math.max(0, Math.min(1, (animState.scHeight - 2) / 14));
-        const totalStackHeight = 0.8 + normalized * 5.8;
-        const stageHeight = totalStackHeight / numStages;
-        const sinTheta = Math.min(0.95, Math.max(0.08, stageHeight / armLen));
-        const theta = Math.asin(sinTheta);
-
-        const baseY = 0.62;
-        for (let i = 0; i < numStages; i++) {
-          const pair = scissorArmPairs[i];
-          const cy = baseY + i * stageHeight + stageHeight / 2;
-          pair.armA_L.position.set(0, cy, 0.45);
-          pair.armA_L.rotation.z = theta;
-
-          pair.armB_L.position.set(0, cy, 0.45);
-          pair.armB_L.rotation.z = -theta;
-
-          pair.armA_R.position.set(0, cy, -0.45);
-          pair.armA_R.rotation.z = theta;
-
-          pair.armB_R.position.set(0, cy, -0.45);
-          pair.armB_R.rotation.z = -theta;
-        }
-
-        const platformY = baseY + totalStackHeight;
-        scPlatform.position.y = platformY;
-
-        scHydRod.scale.set(1, Math.max(0.5, totalStackHeight * 0.85), 1);
-        scHydRod.position.set(0, baseY + totalStackHeight * 0.42, 0);
-
-        liveHeightMeters = animState.scHeight;
-
-        // Virtual laser gauge right beside the scissor platform
-        laserGroup.position.set(1.75, 0, 0.78);
-        laserBeam.scale.set(1, platformY, 1);
-        laserBeam.position.y = platformY / 2;
-        laserTargetRing.position.y = platformY;
-      }
-
-      // Report live height every 6 frames to avoid React re-render overhead
-      frameCount++;
-      if (frameCount % 6 === 0 && onCalculatedHeightRef.current) {
-        onCalculatedHeightRef.current(Number(liveHeightMeters.toFixed(1)));
-      }
-
-      orbit.autoRotate = target.autoOrbit;
-      orbit.autoRotateSpeed = 0.9;
-      orbit.update();
-      renderer.render(scene, camera);
-    };
-
-    animate();
-
-    // Resize handler
-    const handleResize = () => {
-      if (!container) return;
-      const newW = container.clientWidth || window.innerWidth;
-      const newH = container.clientHeight || 600;
-      camera.aspect = newW / newH;
-      camera.updateProjectionMatrix();
-      renderer.setSize(newW, newH);
-    };
-
-    window.addEventListener('resize', handleResize);
-
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      cancelAnimationFrame(animId);
-      orbit.dispose();
-      renderer.dispose();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
-      }
-    };
-  }, []);
-
   return (
     <div
-      ref={containerRef}
       className="w-full h-full cursor-grab active:cursor-grabbing touch-none"
       aria-label="Sân khấu Three.js 3D tương tác thiết bị nâng người HLC Rental"
-    />
+    >
+      <Canvas
+        shadows
+        dpr={[1, 2]}
+        camera={{ position: [13.5, 8.2, 13.5], fov: 45, near: 0.1, far: 180 }}
+        gl={{
+          antialias: true,
+          powerPreference: 'high-performance',
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.12,
+        }}
+      >
+        <SceneContent
+          controls={controls}
+          cameraPreset={cameraPreset}
+          onCalculatedHeight={onCalculatedHeight}
+          resetCameraSignal={resetCameraSignal}
+        />
+      </Canvas>
+    </div>
   );
 };
