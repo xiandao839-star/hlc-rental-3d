@@ -1,5 +1,6 @@
 export type MachineType = 's-boom' | 'z-boom' | 'scissor';
 export type EnvironmentType = 'indoor' | 'outdoor';
+export type CatalogMode = 'rental' | 'sales';
 
 export interface MachineSpec {
   id: MachineType;
@@ -56,10 +57,10 @@ export const MACHINES: Record<MachineType, MachineSpec> = {
     maxHeight: 45,
     capacity: '230 – 450 kg',
     power: 'Diesel 4WD (Deutz / Kubota)',
-    highlight: 'Tầm vươn ngang cực đại 24m, dẫn động 4 bánh vượt địa hình công trường.',
+    highlight: 'Tầm vươn ngang 24m, dẫn động 4 bánh vượt địa hình công trường.',
     models: ['JLG 860SJ (28m)', 'Genie S-85 (28m)', 'JLG 1200SJP (38m)', 'Genie SX-135 XC (43m)'],
     description:
-      'Chuyên trị kết cấu thép nhà xưởng nhịp lớn, lắp đặt panel, bồn bể công nghiệp, cảng biển và dự án năng lượng ngoài trời.',
+      'Chuyên thi công kết cấu thép nhà xưởng nhịp lớn, lắp đặt panel, bồn bể công nghiệp, cảng biển và dự án ngoài trời.',
   },
   'z-boom': {
     id: 'z-boom',
@@ -71,10 +72,10 @@ export const MACHINES: Record<MachineType, MachineSpec> = {
     maxHeight: 24,
     capacity: '227 – 250 kg',
     power: 'Điện AC / Diesel 4WD',
-    highlight: 'Khớp gập chữ Z vươn vượt chướng ngại vật, đường ống & dây chuyền máy.',
+    highlight: 'Khớp gập chữ Z vượt chướng ngại vật, đường ống & dây chuyền máy.',
     models: ['JLG E450AJ (16m)', 'Genie Z-45/25J (16m)', 'JLG 600AJ (20m)', 'Genie Z-62/40 (21m)'],
     description:
-      'Linh hoạt tiếp cận các vị trí khuất tầm nhìn, luồn lách qua dầm thép, hệ thống PCCC, MEP và trần nhà máy đang vận hành.',
+      'Tiếp cận vị trí khuất tầm nhìn, luồn lách qua dầm thép, hệ thống PCCC, MEP và trần nhà máy đang vận hành.',
   },
   scissor: {
     id: 'scissor',
@@ -85,11 +86,11 @@ export const MACHINES: Record<MachineType, MachineSpec> = {
     minHeight: 8,
     maxHeight: 16,
     capacity: '230 – 680 kg',
-    power: 'Ắc quy điện không khí thải (Lốp đặc không vết)',
-    highlight: 'Sàn mở rộng 0.9m, vận hành êm ái trong nhà xưởng sạch & trung tâm thương mại.',
+    power: 'Ắc quy điện (Lốp đặc không vết)',
+    highlight: 'Sàn mở rộng 0.9m, không khí thải, tiêu chuẩn thi công trong nhà xưởng.',
     models: ['Genie GS-2646 (10m)', 'JLG 3246ES (12m)', 'Haulotte Compact 14 (14m)', 'Dingli JCPT1614 (16m)'],
     description:
-      'Lựa chọn tiêu chuẩn cho thi công M&E, PCCC, đèn chiếu sáng, sơn epoxy và bảo trì nhà máy tại các KCN.',
+      'Tiêu chuẩn cho thi công cơ điện M&E, PCCC, chiếu sáng, sơn epoxy và bảo trì nhà máy tại các KCN Miền Trung.',
   },
 };
 
@@ -125,28 +126,27 @@ export function getHeightRecommendation(
         workingHeight: height,
         environment: env,
         reason:
-          'Môi trường trong nhà xưởng cần xe điện không khí thải, bánh lốp đặc không để lại vết sàn và diện tích sàn thao tác rộng.',
+          'Mặt bằng trong nhà xưởng yêu cầu xe điện không khí thải, bánh lốp đặc không để lại vết sàn và diện tích sàn thao tác rộng.',
         specs: [
           { label: 'Chiều cao làm việc', value: `${height}m (Max 16m)` },
-          { label: 'Tải trọng giỏ', value: '320 kg (2 người + dụng cụ)' },
-          { label: 'Động cơ', value: 'Điện 24V DC – Không tiếng ồn' },
-          { label: 'Bề rộng xe', value: '1.17m (Qua cửa tiêu chuẩn)' },
+          { label: 'Tải trọng giỏ', value: '320 kg' },
+          { label: 'Động cơ', value: 'Điện 24V DC' },
+          { label: 'Bề rộng xe', value: '1.17m' },
         ],
       };
     }
-    // Outdoor <= 16m -> Z-Boom 16m
     return {
       machineType: 'z-boom',
       recommendedModel: 'Genie Z-45/25J RT (16m 4WD)',
       workingHeight: height,
       environment: env,
       reason:
-        'Thi công ngoài trời dưới 16m cần khả năng vượt chướng ngại vật, tầm với ngang ~7.5m và bánh địa hình 4WD bám dốc tốt.',
+        'Thi công ngoài trời dưới 16m cần khả năng vươn vượt chướng ngại vật, tầm với ngang 7.65m và bánh địa hình 4WD bám dốc tốt.',
       specs: [
         { label: 'Chiều cao làm việc', value: `${height}m (Max 16m)` },
         { label: 'Tầm vươn ngang', value: '7.65m' },
         { label: 'Tải trọng giỏ', value: '227 kg' },
-        { label: 'Dẫn động', value: 'Diesel 4WD / Khóa vi sai' },
+        { label: 'Động cơ', value: 'Diesel 4WD' },
       ],
     };
   }
@@ -165,18 +165,17 @@ export function getHeightRecommendation(
       environment: env,
       reason:
         env === 'indoor'
-          ? 'Độ cao 17m–24m trong nhà xưởng phù hợp Z-Boom điện cần gập chữ Z giúp vươn qua dây chuyền sản xuất mà không cần dọn mặt bằng.'
-          : 'Độ cao 17m–24m ngoài trời tối ưu với Z-Boom 4WD nhờ khả năng vươn vượt mái tôn, cột kèo và xoay toa 360° liên tục.',
+          ? 'Cao độ 17m–24m trong nhà xưởng dùng Z-Boom điện cần gập chữ Z vươn qua dây chuyền sản xuất mà không cần dọn mặt bằng.'
+          : 'Cao độ 17m–24m ngoài trời dùng Z-Boom 4WD vươn vượt mái tôn, cột kèo và xoay toa 360° liên tục.',
       specs: [
         { label: 'Chiều cao làm việc', value: `${height}m (Max 24m)` },
         { label: 'Tầm vươn ngang', value: '12.4m' },
         { label: 'Tải trọng giỏ', value: '227 – 250 kg' },
-        { label: 'Nguồn động lực', value: env === 'indoor' ? 'Điện AC/DC 48V' : 'Diesel Deutz 4WD' },
+        { label: 'Động cơ', value: env === 'indoor' ? 'Điện AC/DC 48V' : 'Diesel Deutz 4WD' },
       ],
     };
   }
 
-  // > 24m -> S-Boom 26m - 45m
   const model =
     height <= 28
       ? 'JLG 860SJ / Genie S-85 (28m)'
@@ -191,78 +190,164 @@ export function getHeightRecommendation(
     workingHeight: height,
     environment: env,
     reason:
-      'Trên 24m đòi hỏi độ cứng vững kết cấu tối đa và tầm vươn thẳng chính xác. Dòng S-Boom HLC trang bị ống lồng hạng nặng và trục mở rộng tự động.',
+      'Cao độ trên 24m yêu cầu độ cứng vững kết cấu và tầm vươn thẳng chính xác. Dòng S-Boom HLC trang bị ống lồng hạng nặng và trục mở rộng tự động.',
     specs: [
       { label: 'Chiều cao làm việc', value: `${height}m (Max 45m)` },
       { label: 'Tầm vươn ngang', value: height > 35 ? '24.4m' : '22.8m' },
-      { label: 'Tải trọng giỏ', value: '230 – 450 kg (XC)' },
-      { label: 'Ứng dụng chuẩn', value: env === 'indoor' ? 'Nhà máy lọc dầu / Hangar' : 'Kết cấu thép & Cảng biển' },
+      { label: 'Tải trọng giỏ', value: '230 – 450 kg' },
+      { label: 'Động cơ', value: 'Diesel 4WD' },
     ],
   };
 }
 
-export interface RecruitmentRole {
+export interface FleetCatalogItem {
   id: string;
-  title: string;
-  department: string;
-  location: string;
-  salary: string;
-  type: string;
-  summary: string;
-  responsibilities: string[];
-  requirements: string[];
-  benefits: string[];
+  category: 'scissor' | 'z-boom' | 's-boom' | 'forklift' | 'generator';
+  model: string;
+  brand: string;
+  typeLabel: string;
+  workingHeight: string;
+  horizontalReach: string;
+  capacity: string;
+  engine: string;
+  status: string;
+  rentalTerms: string;
+  salesCondition: string;
+  previewMachine?: MachineType;
 }
 
-export const RECRUITMENT_ROLES: RecruitmentRole[] = [
+export const FLEET_CATALOG: FleetCatalogItem[] = [
   {
-    id: 'marketing',
-    title: 'Nhân Viên Marketing (B2B & Digital)',
-    department: 'Phòng Kinh Doanh & Truyền Thông',
-    location: 'Hòa Minh, Liên Chiểu / Hòa Nhơn, Đà Nẵng',
-    salary: '10 – 16 Triệu + Thưởng KPI dự án',
-    type: 'Toàn thời gian',
-    summary:
-      'Phụ trách xây dựng hình ảnh thương hiệu HLC RENTAL, quản trị kênh số và tiếp cận khách hàng nhà thầu xây dựng, M&E, KCN miền Trung.',
-    responsibilities: [
-      'Lập kế hoạch và triển khai nội dung trên Website (xenangnguoimientrung.com), Facebook, Zalo OA, TikTok/YouTube thực tế công trình.',
-      'Chạy chiến dịch quảng cáo Google/Meta nhắm tới nhà thầu, ban quản lý KCN tại Đà Nẵng, Huế, Quảng Nam, Quảng Ngãi.',
-      'Quay dựng video bàn giao xe tại công trường, thiết kế ấn phẩm hồ sơ năng lực B2B.',
-    ],
-    requirements: [
-      'Tối thiểu 1 năm kinh nghiệm Marketing / Digital Marketing (ưu tiên ngành công nghiệp, cơ khí, xây dựng).',
-      'Thành thạo công cụ thiết kế cơ bản (Canva/CapCut/Photoshop) và viết nội dung kỹ thuật rõ ràng.',
-      'Chủ động, trung thực, sẵn sàng đi công trình ghi hình thực tế khi cần.',
-    ],
-    benefits: [
-      'Lương cứng cạnh tranh + Thưởng doanh số theo hợp đồng.',
-      'BHXH, BHYT đầy đủ theo quy định, du lịch & teambuilding hàng năm.',
-      'Môi trường làm việc thực tế, trực tiếp cùng Ban Giám Đốc.',
-    ],
+    id: 'gs-2646',
+    category: 'scissor',
+    model: 'Genie GS-2646 / JLG 2646ES',
+    brand: 'Genie / JLG (Mỹ)',
+    typeLabel: 'Xe nâng Cắt kéo 10m',
+    workingHeight: '10.0 m',
+    horizontalReach: 'Sàn mở rộng +0.91 m',
+    capacity: '454 kg',
+    engine: 'Điện 24V DC (Lốp không vết)',
+    status: 'Sẵn kho Hòa Nhơn',
+    rentalTerms: 'Thuê theo ca / tuần / tháng',
+    salesCondition: 'Xe bãi Mỹ đã kiểm định & bảo dưỡng',
+    previewMachine: 'scissor',
   },
   {
-    id: 'technician',
-    title: 'Kỹ Thuật Viên Vận Hành & Bảo Trì Thiết Bị',
-    department: 'Phòng Kỹ Thuật Cơ Điện & Thủy Lực',
-    location: 'Kho Hòa Nhơn (QL14B) & Công trình Miền Trung',
-    salary: '12 – 20 Triệu + Phụ cấp công tác & Tăng ca',
-    type: 'Toàn thời gian',
-    summary:
-      'Thực hiện kiểm tra kỹ thuật, bảo dưỡng định kỳ, hướng dẫn vận hành an toàn và xử lý sự cố xe nâng người, xe nâng hàng, máy phát điện.',
-    responsibilities: [
-      'Kiểm tra PDI trước khi xuất kho tại Lô 25-27 A2 Hòa Nhơn và bàn giao hướng dẫn an toàn cho thợ lái công trình.',
-      'Bảo dưỡng, sửa chữa hệ thống điện điều khiển (PLC/ECU), thủy lực, động cơ Diesel/Điện của các dòng Genie, JLG, Haulotte.',
-      'Hỗ trợ kỹ thuật lưu động 24/7 tại các KCN: Hòa Khánh, Chu Lai, Dung Quất, Phú Bài.',
-    ],
-    requirements: [
-      'Tốt nghiệp Trung cấp/Cao đẳng/Đại học chuyên ngành Điện công nghiệp, Cơ khí động lực, Ô tô hoặc Tự động hóa.',
-      'Đọc hiểu sơ đồ mạch điện & thủy lực; ưu tiên ứng viên có kinh nghiệm sửa chữa xe nâng/máy công trình.',
-      'Có sức khỏe tốt, tinh thần trách nhiệm cao và tuân thủ tuyệt đối an toàn lao động.',
-    ],
-    benefits: [
-      'Thu nhập hấp dẫn theo tay nghề + Phụ cấp lưu động, ăn ở khi đi tỉnh.',
-      'Được đào tạo chuyên sâu tài liệu hãng JLG, Genie, Haulotte.',
-      'Trang bị đầy đủ bảo hộ lao động chuẩn công trường và chế độ BHXH đầy đủ.',
-    ],
+    id: 'jlg-3246es',
+    category: 'scissor',
+    model: 'JLG 3246ES / Haulotte Compact 14',
+    brand: 'JLG / Haulotte',
+    typeLabel: 'Xe nâng Cắt kéo 12m – 14m',
+    workingHeight: '12.0 m – 14.0 m',
+    horizontalReach: 'Sàn mở rộng +0.91 m',
+    capacity: '320 kg – 350 kg',
+    engine: 'Điện 24V DC (Không khí thải)',
+    status: 'Sẵn kho Hòa Nhơn',
+    rentalTerms: 'Thuê theo ca / tuần / tháng',
+    salesCondition: 'Xe mới 100% & Xe bãi kiểm định',
+    previewMachine: 'scissor',
+  },
+  {
+    id: 'dingli-16m',
+    category: 'scissor',
+    model: 'Dingli JCPT1614DC (16m)',
+    brand: 'Dingli',
+    typeLabel: 'Xe nâng Cắt kéo 16m',
+    workingHeight: '15.7 m – 16.0 m',
+    horizontalReach: 'Sàn mở rộng +0.90 m',
+    capacity: '250 kg',
+    engine: 'Điện 48V DC / Ắc quy Lithium',
+    status: 'Sẵn kho Hòa Nhơn',
+    rentalTerms: 'Thuê theo ca / tuần / tháng',
+    salesCondition: 'Xe mới 100% nhập khẩu nguyên chiếc',
+    previewMachine: 'scissor',
+  },
+  {
+    id: 'genie-z45',
+    category: 'z-boom',
+    model: 'Genie Z-45/25J RT / JLG 450AJ',
+    brand: 'Genie / JLG (Mỹ)',
+    typeLabel: 'Boom Lift Gấp khúc 16m',
+    workingHeight: '16.0 m',
+    horizontalReach: '7.65 m',
+    capacity: '227 kg',
+    engine: 'Diesel 4WD / Điện 48V',
+    status: 'Sẵn kho Hòa Nhơn',
+    rentalTerms: 'Thuê theo ca / tuần / tháng',
+    salesCondition: 'Xe bãi nhập khẩu Mỹ, đầy đủ CO/CQ',
+    previewMachine: 'z-boom',
+  },
+  {
+    id: 'jlg-600aj',
+    category: 'z-boom',
+    model: 'JLG 600AJ / Genie Z-62/40',
+    brand: 'JLG / Genie (Mỹ)',
+    typeLabel: 'Boom Lift Gấp khúc 20m – 21m',
+    workingHeight: '20.4 m – 21.0 m',
+    horizontalReach: '12.1 m – 12.4 m',
+    capacity: '230 kg',
+    engine: 'Diesel Deutz 4WD (Xoay 360°)',
+    status: 'Sẵn kho Hòa Nhơn',
+    rentalTerms: 'Thuê theo ca / tuần / tháng',
+    salesCondition: 'Xe bãi đã kiểm định, bảo hành HLC',
+    previewMachine: 'z-boom',
+  },
+  {
+    id: 'jlg-860sj',
+    category: 's-boom',
+    model: 'JLG 860SJ / Genie S-85',
+    brand: 'JLG / Genie (Mỹ)',
+    typeLabel: 'Boom Lift Cần thẳng 28m',
+    workingHeight: '28.2 m',
+    horizontalReach: '22.86 m',
+    capacity: '230 kg',
+    engine: 'Diesel 4WD (Deutz / Perkins)',
+    status: 'Sẵn kho Hòa Nhơn',
+    rentalTerms: 'Thuê theo tuần / tháng / dự án',
+    salesCondition: 'Xe bãi tuyển chọn, kiểm định an toàn',
+    previewMachine: 's-boom',
+  },
+  {
+    id: 'genie-sx135',
+    category: 's-boom',
+    model: 'JLG 1200SJP / Genie SX-135 XC',
+    brand: 'JLG / Genie (Mỹ)',
+    typeLabel: 'Boom Lift Siêu cao 38m – 43m',
+    workingHeight: '38.7 m – 43.1 m',
+    horizontalReach: '22.8 m – 24.4 m',
+    capacity: '300 kg – 454 kg (XC)',
+    engine: 'Diesel 4WD hạng nặng',
+    status: 'Sẵn kho Hòa Nhơn',
+    rentalTerms: 'Thuê theo tuần / tháng / dự án',
+    salesCondition: 'Đặt hàng nhập khẩu trực tiếp & sẵn kho',
+    previewMachine: 's-boom',
+  },
+  {
+    id: 'forklift-3t-15t',
+    category: 'forklift',
+    model: 'Xe Nâng Hàng Toyota / Komatsu / TCM',
+    brand: 'Nhật Bản',
+    typeLabel: 'Xe Nâng Hàng 2.5T – 15T',
+    workingHeight: '3.0 m – 6.0 m (Khung nâng)',
+    horizontalReach: 'Càng tiêu chuẩn / Dịch càng',
+    capacity: '2.5 Tấn – 15 Tấn',
+    engine: 'Diesel / Điện 48V–80V',
+    status: 'Sẵn kho Hòa Nhơn',
+    rentalTerms: 'Thuê theo ca / tuần / tháng',
+    salesCondition: 'Xe bãi Nhật chính ngạch, kiểm định sẵn',
+  },
+  {
+    id: 'gen-50-1000',
+    category: 'generator',
+    model: 'Máy Phát Điện Cummins / Denyo / Mitsubishi',
+    brand: 'Mỹ / Nhật Bản',
+    typeLabel: 'Máy Phát Điện 3 Pha Cách Âm',
+    workingHeight: '3 Pha · 380V / 50Hz',
+    horizontalReach: 'Tủ ATS tự động',
+    capacity: '50 kVA – 1000 kVA',
+    engine: 'Diesel công nghiệp tiết kiệm nhiên liệu',
+    status: 'Sẵn kho Hòa Nhơn',
+    rentalTerms: 'Thuê theo ngày / tuần / tháng',
+    salesCondition: 'Máy mới & máy bãi Nhật vỏ chống ồn',
   },
 ];
